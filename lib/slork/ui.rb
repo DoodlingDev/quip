@@ -19,8 +19,8 @@ module Slork
     RETRY_BACKOFF = 10.0
 
     RESET = "\e[0m"
-    BOLD = "\e[1m"
-    DIM = "\e[2m"
+    BOLD = "1"
+    DIM = "2"
     ANSI = /\e\[[0-9;]*m/
 
     PALETTE = [33, 36, 32, 35, 34, 31, 93, 96, 92, 95, 94, 91].freeze
