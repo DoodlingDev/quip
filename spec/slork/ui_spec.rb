@@ -1,11 +1,17 @@
 # frozen_string_literal: true
 
 require "slork/ui"
+require "slork/store"
+require "slork/config"
 
 RSpec.describe Slork::UI do
   subject(:ui) { described_class.new(client: double("client"), store: store, me: me) }
   let(:me) { { "user" => "aji", "team" => "thoughtbot" } }
-  let(:store) { instance_double(Slork::Store, channels: [], history: {}) }
+  let(:store) do
+    inst = instance_double(Slork::Store, channels: [], history: {})
+    allow(inst).to receive(:filter).and_return([])
+    inst
+  end
 
   describe "#title_line" do
     it "shows user and team" do
@@ -89,7 +95,7 @@ RSpec.describe Slork::UI do
   describe "store interaction" do
     let(:channel) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
     let(:store) do
-      instance_double(
+      inst = instance_double(
         Slork::Store,
         channels: [channel],
         cached?: true,
@@ -97,6 +103,8 @@ RSpec.describe Slork::UI do
           { ts: "1.0", user: "U1", author: "Alice", text: "hi", subtype: nil },
         ]
       )
+      allow(inst).to receive(:filter).and_return([channel])
+      inst
     end
 
     it "renders cached messages" do
@@ -129,13 +137,15 @@ RSpec.describe Slork::UI do
       ]
     end
     let(:store) do
-      instance_double(
+      inst = instance_double(
         Slork::Store,
         channels: [channel],
         cached?: true,
         history: history,
         thread: thread_msgs
       )
+      allow(inst).to receive(:filter).and_return([channel])
+      inst
     end
 
     it "opens a thread for the cursor message" do
@@ -227,6 +237,7 @@ RSpec.describe Slork::UI do
       channel = Slork::Store::Channel.new(id: "C1", kind: "public", label: "general")
       msgs = (1..5).map { |i| { ts: "#{i}.0", user: "U1", author: "A", text: "m#{i}", subtype: nil } }
       store = instance_double(Slork::Store, channels: [channel], cached?: true, history: msgs)
+      allow(store).to receive(:filter).and_return([channel])
       ui2 = described_class.new(client: double("client"), store: store, me: me)
       ui2.instance_variable_set(:@visible, [channel])
       ui2.instance_variable_set(:@focus, :messages)
@@ -242,7 +253,11 @@ RSpec.describe Slork::UI do
     let(:channels) do
       (1..5).map { |i| Slork::Store::Channel.new(id: "C#{i}", kind: "public", label: "c#{i}") }
     end
-    let(:store) { instance_double(Slork::Store, channels: channels, cached?: false) }
+    let(:store) do
+      inst = instance_double(Slork::Store, channels: channels, cached?: false)
+      allow(inst).to receive(:filter).and_return(channels)
+      inst
+    end
 
     it "returns the selected channel id first" do
       ui.instance_variable_set(:@visible, channels)
@@ -267,6 +282,150 @@ RSpec.describe Slork::UI do
       allow(store).to receive(:cached?).and_return(true)
       ui.instance_variable_set(:@visible, channels)
       expect(ui.send(:next_fetch_target)).to be_nil
+    end
+  end
+
+  describe "grouped sidebar" do
+    let(:general) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:random) { Slork::Store::Channel.new(id: "C2", kind: "public", label: "random") }
+    let(:bob) { Slork::Store::Channel.new(id: "D1", kind: "dm", label: "Bob") }
+    let(:all) { [general, random, bob] }
+    let(:by_id) { all.to_h { |c| [c.id, c] } }
+    let(:store) do
+      inst = instance_double(Slork::Store, channels: all, channel_by_id: by_id, cached?: false, history: [])
+      allow(inst).to receive(:filter).and_return(all)
+      allow(inst).to receive(:unread?).and_return(false)
+      allow(inst).to receive(:unread_since).and_return(nil)
+      allow(inst).to receive(:mark_read)
+      inst
+    end
+    let(:config) { Slork::Config.new(groups: [{ "name" => "Team", "channels" => %w[C1 C2] }], channels: ["D1"]) }
+
+    def build(config:, state: nil)
+      described_class.new(client: double("client"), store: store, me: me, config: config, state: state)
+    end
+
+    def entry_labels(entries)
+      entries.map { |e| e[:kind] == :header ? "header:#{e[:name]}" : e[:channel].label }
+    end
+
+    it "starts in pinned mode when channels are pinned" do
+      expect(build(config: config).instance_variable_get(:@sidebar_mode)).to eq(:pinned)
+    end
+
+    it "starts in all mode when nothing is pinned" do
+      expect(build(config: Slork::Config.new).instance_variable_get(:@sidebar_mode)).to eq(:all)
+    end
+
+    it "renders ungrouped channels first, then groups" do
+      expect(entry_labels(build(config: config).send(:sidebar_entries))).to eq(["Bob", "header:Team", "general", "random"])
+    end
+
+    it "sorts unread channels to the top of their group" do
+      allow(store).to receive(:unread?) { |id| id == "C2" }
+      allow(store).to receive(:unread_since).and_return(5.0)
+      expect(entry_labels(build(config: config).send(:sidebar_entries))).to eq(["Bob", "header:Team", "random", "general"])
+    end
+
+    it "hides groups with no matches while filtering" do
+      ui = build(config: config)
+      ui.instance_variable_set(:@filter, "gen")
+      ui.instance_variable_set(:@visible, [general])
+      expect(entry_labels(ui.send(:sidebar_entries))).to eq(["header:Team", "general"])
+    end
+
+    it "keeps the selection on the same channel when the list re-sorts" do
+      ui = build(config: config)
+      ui.send(:move_selection, 1)
+      expect(ui.send(:current_channel).id).to eq("C1")
+      allow(store).to receive(:unread?) { |id| id == "C2" }
+      allow(store).to receive(:unread_since).and_return(5.0)
+      ui.send(:refresh_sidebar_preserving_selection)
+      expect(ui.send(:current_channel).id).to eq("C1")
+      expect(entry_labels(ui.send(:sidebar_entries))).to eq(["Bob", "header:Team", "random", "general"])
+    end
+
+    it "marks unread entries with a dot and bold label" do
+      allow(store).to receive(:unread?).and_return(true)
+      line = build(config: config).send(:channel_entry, general, false)
+      expect(line).to include("●")
+      expect(line).to include("\e[1m")
+    end
+
+    it "pins the selected channel through the prompt and persists" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "config.yml")
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("SLORK_CONFIG").and_return(path)
+        cfg = Slork::Config.new
+        ui = build(config: cfg, state: Slork::State.new)
+        ui.send(:start_prompt, :pin)
+        ui.instance_variable_set(:@prompt_input, "Team")
+        ui.send(:confirm_prompt)
+        expect(cfg.group_name_for("C1")).to eq("Team")
+        expect(File.exist?(path)).to be(true)
+        expect(ui.instance_variable_get(:@sidebar_mode)).to eq(:pinned)
+        expect(ui.instance_variable_get(:@status)).to eq(["pinned general to Team", false])
+      end
+    end
+
+    it "unpins the selected channel" do
+      cfg = Slork::Config.new(channels: %w[C1])
+      allow(cfg).to receive(:save)
+      ui = build(config: cfg)
+      ui.send(:unpin_selected)
+      expect(cfg.pinned?("C1")).to be(false)
+      expect(ui.instance_variable_get(:@status)).to eq(["unpinned general", false])
+    end
+
+    it "syncs read state for the selected pinned channel" do
+      cfg = Slork::Config.new(channels: %w[C1])
+      allow(store).to receive(:unread?).and_return(true)
+      allow(store).to receive(:mark_read)
+      allow(store).to receive(:cached?).and_return(true)
+      allow(store).to receive(:latest_ts).and_return(9.0)
+      state = Slork::State.new("C1" => "1.0")
+      allow(state).to receive(:save)
+      ui = build(config: cfg, state: state)
+      ui.send(:sync_read_state)
+      expect(store).to have_received(:mark_read).with("C1")
+      expect(state.seen("C1")).to eq("9.0")
+    end
+
+    it "marks pinned non-selected channels unread on realtime messages" do
+      cfg = Slork::Config.new(channels: %w[C1 C2])
+      allow(store).to receive(:ingest_event).and_return(true)
+      allow(store).to receive(:mark_unread)
+      ui = build(config: cfg, state: Slork::State.new)
+      ui.handle_realtime_event({ "type" => "message", "channel" => "C2", "ts" => "5.0" })
+      expect(store).to have_received(:mark_unread).with("C2", 5.0)
+    end
+
+    it "does not mark the selected channel unread on its own messages" do
+      cfg = Slork::Config.new(channels: %w[C1])
+      allow(store).to receive(:ingest_event).and_return(true)
+      allow(store).to receive(:mark_unread)
+      allow(store).to receive(:cached?).and_return(true)
+      state = Slork::State.new
+      allow(state).to receive(:save)
+      ui = build(config: cfg, state: state)
+      ui.handle_realtime_event({ "type" => "message", "channel" => "C1", "ts" => "5.0" })
+      expect(store).not_to have_received(:mark_unread)
+      expect(state.seen("C1")).to eq("5.0")
+    end
+
+    it "baselines unseen channels and flags newer ones when scanning" do
+      cfg = Slork::Config.new(channels: %w[C1 C2])
+      allow(store).to receive(:peek_latest_ts).with("C1").and_return(9.0)
+      allow(store).to receive(:peek_latest_ts).with("C2").and_return(1.0)
+      allow(store).to receive(:mark_unread)
+      state = Slork::State.new("C2" => "0.5")
+      allow(state).to receive(:save)
+      ui = build(config: cfg, state: state)
+      ui.send(:scan_channel, "C1")
+      ui.send(:scan_channel, "C2")
+      expect(state.seen("C1")).to eq("9.0")
+      expect(store).to have_received(:mark_unread).with("C2", 1.0)
     end
   end
 end

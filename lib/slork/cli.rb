@@ -4,6 +4,7 @@ require "dotenv"
 require "cli/ui"
 require_relative "slack_client"
 require_relative "store"
+require_relative "config"
 require_relative "realtime"
 require_relative "ui"
 require_relative "version"
@@ -81,31 +82,30 @@ module Slork
 
       ui = nil
       store = nil
+      config = Config.load
+      state = State.load
       ::CLI::UI::SpinGroup.new do |group|
         group.add("connecting to Slack") do
           me = client.whoami
           store = Store.new(client).load!
-          ui = UI.new(client: client, store: store, me: me)
+          ui = UI.new(client: client, store: store, me: me, config: config, state: state)
           ui.preload
         end
       end
 
-      realtime = start_realtime(ui, store)
+      realtime = start_realtime(ui)
       ui.run
     ensure
       realtime&.stop
     end
 
-    def start_realtime(ui, store)
+    def start_realtime(ui)
       token = ENV["SLACK_APP_TOKEN"].to_s
       return nil if token.empty? || token.start_with?("xapp-your")
 
       Realtime.new(
         client: SlackClient.new(token: token),
-        on_event: ->(event) do
-          store.ingest_event(event)
-          ui.mark_dirty
-        end,
+        on_event: ->(event) { ui.handle_realtime_event(event) },
         on_state: ->(state) do
           ui.realtime_state = state
           ui.mark_dirty
