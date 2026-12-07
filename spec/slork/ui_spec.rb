@@ -612,7 +612,7 @@ RSpec.describe Slork::UI do
 
     it "styles code spans yellow on grey and strips the markers" do
       out = ui.send(:render_message_text, "run #{cs}npm install#{ce} now", [])
-      expect(out).to eq("run \e[33;100mnpm install\e[0m now")
+      expect(out).to eq("run \e[#{described_class::CODE_STYLE}mnpm install\e[0m now")
     end
 
     it "does not colorize links inside code spans" do
@@ -629,13 +629,13 @@ RSpec.describe Slork::UI do
 
     it "styles each line of a multiline code block" do
       out = ui.send(:render_message_text, "a\n#{cs}one\ntwo#{ce}\nb", [])
-      expect(out).to eq("a\n\e[33;100mone\e[0m\n\e[33;100mtwo\e[0m\nb")
+      expect(out).to eq("a\n\e[#{described_class::CODE_STYLE}mone\e[0m\n\e[#{described_class::CODE_STYLE}mtwo\e[0m\nb")
     end
 
     it "renders code-styled messages within message lines" do
       msgs = [{ ts: "1.0", user: "U1", author: "Alice", subtype: nil, text: "#{cs}git status#{ce}" }]
       lines, = ui.send(:wrap_messages, msgs, 60, gutter: false)
-      expect(lines.join).to include("\e[33;100mgit status\e[0m")
+      expect(lines.join).to include("\e[#{described_class::CODE_STYLE}mgit status\e[0m")
     end
   end
 end

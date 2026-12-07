@@ -25,7 +25,7 @@ module Slork
     ANSI = /\e\[[0-9;]*m/
 
     PALETTE = [33, 36, 32, 35, 34, 31, 93, 96, 92, 95, 94, 91].freeze
-    CODE_STYLE = "33;100"
+    CODE_STYLE = "33;48;5;236"
     GLYPHS = { "public" => "#", "private" => "#", "dm" => "@", "mpim" => "@" }.freeze
 
     attr_writer :realtime_state
