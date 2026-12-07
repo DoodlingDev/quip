@@ -21,6 +21,34 @@ RSpec.describe Slork::SlackClient do
     end
   end
 
+  describe "#replies" do
+    it "fetches a thread's messages" do
+      allow(web).to receive(:conversations_replies)
+        .with(channel: "C1", ts: "1.0", limit: 1000)
+        .and_return({ "ok" => true, "messages" => [{ "ts" => "1.0" }, { "ts" => "2.0" }] })
+
+      expect(client.replies(channel: "C1", ts: "1.0").map { |m| m["ts"] }).to eq(%w[1.0 2.0])
+    end
+  end
+
+  describe "#post" do
+    it "posts a channel message without thread_ts" do
+      allow(web).to receive(:chat_postMessage)
+        .with(channel: "C1", text: "hi")
+        .and_return({ "ok" => true })
+
+      client.post(channel: "C1", text: "hi")
+    end
+
+    it "passes thread_ts for thread replies" do
+      allow(web).to receive(:chat_postMessage)
+        .with(channel: "C1", text: "hi", thread_ts: "1.0")
+        .and_return({ "ok" => true })
+
+      client.post(channel: "C1", text: "hi", thread_ts: "1.0")
+    end
+  end
+
   describe "error mapping" do
     it "converts 429s into RateLimitError" do
       response = double("response", headers: { "retry-after" => "30" })

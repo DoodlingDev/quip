@@ -42,8 +42,14 @@ module Slork
       api(:conversations_history, channel: channel, limit: limit)["messages"]
     end
 
-    def post(channel:, text:)
-      api(:chat_postMessage, channel: channel, text: text)
+    def replies(channel:, ts:, limit: 1000)
+      api(:conversations_replies, channel: channel, ts: ts, limit: limit)["messages"]
+    end
+
+    def post(channel:, text:, thread_ts: nil)
+      params = { channel: channel, text: text }
+      params[:thread_ts] = thread_ts if thread_ts
+      api(:chat_postMessage, **params)
     end
 
     private

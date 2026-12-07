@@ -186,4 +186,63 @@ RSpec.describe Slork::Store do
       expect(store.ingest_event(event)).to be(false)
     end
   end
+
+  describe "threads" do
+    before do
+      store.load!
+      client.history_data["C1"] = [
+        message(ts: "100.0", user: "U1", text: "parent", thread_ts: "100.0", reply_count: 2),
+      ]
+      client.replies_data["C1:100.0"] =
+        (2..4).map { |i| message(ts: "#{i}.0", user: "U2", text: "reply #{i}", thread_ts: "100.0") }
+      store.history("C1")
+    end
+
+    it "normalizes thread metadata" do
+      msg = store.history("C1").first
+      expect(msg[:thread_ts]).to eq("100.0")
+      expect(msg[:reply_count]).to eq(2)
+    end
+
+    it "fetches and caches thread messages oldest first" do
+      msgs = store.thread("C1", "100.0")
+      expect(msgs.map { |m| m[:ts] }).to eq(%w[2.0 3.0 4.0])
+      expect(store.thread_cached?("C1", "100.0")).to be(true)
+      expect(client.replies_calls.size).to eq(1)
+
+      store.thread("C1", "100.0")
+      expect(client.replies_calls.size).to eq(1)
+    end
+
+    it "refresh_thread refetches" do
+      store.thread("C1", "100.0")
+      store.refresh_thread("C1", "100.0")
+      expect(client.replies_calls.size).to eq(2)
+    end
+
+    it "uncache_thread drops the entry" do
+      store.thread("C1", "100.0")
+      store.uncache_thread("C1", "100.0")
+      expect(store.thread_cached?("C1", "100.0")).to be(false)
+    end
+
+    it "routes reply events into the open thread, not the channel history" do
+      store.thread("C1", "100.0")
+      event = { "type" => "message", "channel" => "C1", "ts" => "5.0", "user" => "U1", "text" => "reply", "thread_ts" => "100.0" }
+      expect(store.ingest_event(event)).to be(true)
+      expect(store.thread("C1", "100.0").map { |m| m[:ts] }).to eq(%w[2.0 3.0 4.0 5.0])
+      expect(store.history("C1").map { |m| m[:ts] }).to eq(%w[100.0])
+    end
+
+    it "drops reply events for threads that are not cached" do
+      event = { "type" => "message", "channel" => "C1", "ts" => "5.0", "user" => "U1", "text" => "reply", "thread_ts" => "100.0" }
+      expect(store.ingest_event(event)).to be(false)
+    end
+
+    it "treats thread_ts equal to ts as a top-level message" do
+      event = { "type" => "message", "channel" => "C1", "ts" => "6.0", "user" => "U1", "text" => "new thread", "thread_ts" => "6.0" }
+      expect(store.ingest_event(event)).to be(true)
+      expect(store.history("C1").map { |m| m[:ts] }).to eq(%w[6.0 100.0])
+    end
+  end
 end

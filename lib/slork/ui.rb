@@ -40,10 +40,14 @@ module Slork
       @filter = ""
       @mode = :list
       @compose = ""
+      @compose_in_thread = false
       @scroll = 0
       @status = nil
       @running = true
       @dirty = true
+      @focus = :sidebar
+      @msg_cursor = nil
+      @thread = nil
       @fetch_errors = {}
       @fetching = true
       @throttle_until = 0.0
@@ -105,6 +109,7 @@ module Slork
       ch = $stdin.getch
       case ch
       when "\r", "\n" then :enter
+      when "\t" then :tab
       when "\x7f", "\b" then :backspace
       when "\x03" then :quit
       when "\e" then read_csi
@@ -146,22 +151,37 @@ module Slork
       when :list then list_key(key)
       when :filter then filter_key(key)
       when :compose then compose_key(key)
+      when :thread then thread_key(key)
       end
     end
 
     def list_key(key)
       @status = nil
       case key
-      when :up, "k" then move_selection(-1)
-      when :down, "j" then move_selection(1)
+      when :up, "k" then move_focus(-1)
+      when :down, "j" then move_focus(1)
+      when :tab, "l" then toggle_focus
       when :pageup then @scroll += PAGE
       when :pagedown then @scroll -= PAGE
       when :home then @scroll = 100_000
       when :end then @scroll = 0
-      when "i", :enter then @mode = :compose
+      when "i", :enter then start_compose
       when "/" then @mode = :filter
+      when "t" then open_thread
       when "r" then reload_channel
       when "q", "\x04" then @running = false
+      when :esc then unfocus_messages
+      end
+    end
+
+    def thread_key(key)
+      case key
+      when :esc, "q" then close_thread
+      when :pageup then @scroll += PAGE
+      when :pagedown then @scroll -= PAGE
+      when :home then @scroll = 100_000
+      when :end then @scroll = 0
+      when "i", :enter then start_compose(thread: true)
       end
     end
 
@@ -202,7 +222,83 @@ module Slork
       @scroll = 0
     end
 
+    def move_focus(delta)
+      if @focus == :messages
+        move_msg_cursor(delta)
+      else
+        move_selection(delta)
+      end
+    end
+
+    def toggle_focus
+      if @focus == :sidebar
+        @focus = :messages
+        count = message_count
+        @msg_cursor = count.to_i.positive? ? count - 1 : nil
+      else
+        @focus = :sidebar
+        @msg_cursor = nil
+      end
+      @scroll = 0
+    end
+
+    def unfocus_messages
+      return unless @focus == :messages
+
+      @focus = :sidebar
+      @msg_cursor = nil
+      @scroll = 0
+    end
+
+    def move_msg_cursor(delta)
+      count = message_count
+      return if count.nil? || count.zero?
+
+      @msg_cursor = ((@msg_cursor || 0) + delta).clamp(0, count - 1)
+      ensure_cursor_visible
+    end
+
+    def message_count
+      ch = current_channel
+      return nil if ch.nil? || !@store.cached?(ch.id)
+
+      @store.history(ch.id).size
+    end
+
+    def open_thread
+      return unless @focus == :messages
+
+      ch = current_channel
+      return if ch.nil? || @msg_cursor.nil? || !@store.cached?(ch.id)
+
+      msg = @store.history(ch.id)[@msg_cursor]
+      return if msg.nil?
+
+      ts = msg[:thread_ts] || msg[:ts]
+      begin
+        @store.thread(ch.id, ts)
+        @thread = { channel_id: ch.id, ts: ts }
+        @mode = :thread
+        @scroll = 0
+        @status = nil
+      rescue StandardError => e
+        @status = ["thread failed: #{e.message}", true]
+      end
+    end
+
+    def close_thread
+      @mode = :list
+      @thread = nil
+      @scroll = 0
+    end
+
+    def start_compose(thread: false)
+      @compose_in_thread = thread
+      @mode = :compose
+    end
+
     def apply_filter
+      unfocus_messages
       @visible = @store.filter(@filter)
       @selected = 0
       @list_offset = 0
@@ -212,6 +308,7 @@ module Slork
       ch = current_channel
       return if ch.nil?
 
+      unfocus_messages
       @store.uncache(ch.id)
       @fetch_errors.delete(ch.id)
       @scroll = 0
@@ -221,20 +318,50 @@ module Slork
     def send_compose
       text = @compose.strip
       ch = current_channel
+      thread = @compose_in_thread ? @thread : nil
       @compose = ""
-      @mode = :list
+      @mode = thread ? :thread : :list
+      @compose_in_thread = false
       return if text.empty? || ch.nil?
 
-      @status = ["posting to #{ch.label}…", false]
+      label = thread ? "#{ch.label} · thread" : ch.label
+      @status = ["posting to #{label}…", false]
       render
       begin
-        @client.post(channel: ch.id, text: text)
-        @store.refresh(ch.id)
+        @client.post(channel: ch.id, text: text, thread_ts: thread && thread[:ts])
+        if thread
+          @store.refresh_thread(thread[:channel_id], thread[:ts])
+        else
+          @store.refresh(ch.id)
+        end
         @scroll = 0
-        @status = ["posted to #{ch.label}", false]
+        @status = ["posted to #{label}", false]
       rescue StandardError => e
         @status = ["post failed: #{e.message}", true]
       end
+    end
+
+    def ensure_cursor_visible
+      ch = current_channel
+      return if ch.nil? || @msg_cursor.nil? || !@store.cached?(ch.id)
+
+      height, width = message_geometry
+      msgs = @store.history(ch.id)
+      lines, starts = wrap_messages(msgs, width, gutter: true, cursor: @msg_cursor)
+      return if starts.empty?
+
+      start = starts[@msg_cursor] || 0
+      finish = (starts[@msg_cursor + 1] || lines.length) - 1
+      lo = [lines.length - height - start, 0].max
+      hi = [lines.length - 1 - finish, 0].max
+      @scroll = lo if @scroll < lo
+      @scroll = hi if @scroll > hi
+    end
+
+    def message_geometry
+      rows, cols = size
+      body_h = [rows - 3, 1].max
+      [[body_h - 1, 1].max, cols - SIDEBAR_WIDTH - 3]
     end
 
     def current_channel
@@ -330,8 +457,8 @@ module Slork
     def body_block(height, cols)
       msg_w = cols - SIDEBAR_WIDTH - 3
       sidebar = sidebar_lines(height)
-      header = channel_header(msg_w)
-      messages = visible_message_lines([height - 1, 1].max, msg_w)
+      header = pane_header(msg_w)
+      messages = pane_message_lines([height - 1, 1].max, msg_w)
 
       (0...height).map do |i|
         left = sidebar[i] || ""
@@ -375,26 +502,52 @@ module Slork
       end
     end
 
-    def channel_header(msg_w)
-      ch = current_channel
-      return colorize("no channel", DIM) if ch.nil?
+    def pane_header(msg_w)
+      return fit(colorize("↳ thread", BOLD), msg_w) if thread_context?
 
-      colorize("#{GLYPHS.fetch(ch.kind, "•")} #{ch.label}", BOLD)
+      ch = current_channel
+      return fit(colorize("no channel", DIM), msg_w) if ch.nil?
+
+      header = colorize("#{GLYPHS.fetch(ch.kind, "•")} #{ch.label}", BOLD)
+      if @focus == :messages
+        count = message_count
+        header += colorize("   msg #{@msg_cursor.to_i + 1}/#{count}", DIM) if count.to_i.positive?
+      end
+      fit(header, msg_w)
     end
 
-    def visible_message_lines(height, width)
+    def pane_message_lines(height, width)
+      thread_context? ? thread_lines(height, width) : channel_lines(height, width)
+    end
+
+    def thread_context?
+      @mode == :thread || (@mode == :compose && @compose_in_thread)
+    end
+
+    def channel_lines(height, width)
       ch = current_channel
       return [colorize("select a channel", DIM)] if ch.nil?
-
-      if @fetch_errors[ch.id]
-        return [colorize("failed to load: #{@fetch_errors[ch.id]}", 31)]
-      end
+      return [colorize("failed to load: #{@fetch_errors[ch.id]}", 31)] if @fetch_errors[ch.id]
       return [colorize("loading…", DIM)] unless @store.cached?(ch.id)
 
       msgs = @store.history(ch.id)
       return [colorize("no messages yet — say hi!", DIM)] if msgs.empty?
 
-      lines = wrap_messages(msgs, width)
+      gutter = @focus == :messages
+      scroll_window(msgs, height, width, gutter: gutter, cursor: gutter ? @msg_cursor : nil)
+    end
+
+    def thread_lines(height, width)
+      return [colorize("no thread open", DIM)] if @thread.nil?
+
+      msgs = @store.thread(@thread[:channel_id], @thread[:ts])
+      return [colorize("no messages in thread", DIM)] if msgs.empty?
+
+      scroll_window(msgs, height, width)
+    end
+
+    def scroll_window(msgs, height, width, gutter: false, cursor: nil)
+      lines, = wrap_messages(msgs, width, gutter: gutter, cursor: cursor)
       @scroll = @scroll.clamp(0, [lines.length - height, 0].max)
       if @scroll.zero?
         lines.last(height)
@@ -403,18 +556,21 @@ module Slork
       end
     end
 
-    def wrap_messages(msgs, width)
+    def wrap_messages(msgs, width, gutter: false, cursor: nil)
       lines = []
+      starts = []
       last_day = nil
-      msgs.each do |m|
+      gw = gutter ? 2 : 0
+      msgs.each_with_index do |m, idx|
         t = Time.at(m[:ts].to_f)
         if t.to_date != last_day
-          lines << date_separator(t, width)
+          lines << fit("#{gutter ? "  " : ""}#{date_separator(t, width - gw)}", width)
           last_day = t.to_date
         end
-        lines.concat(message_lines(m, t, width))
+        starts << lines.length
+        lines.concat(message_lines(m, t, width, gutter: gutter, cursor: gutter && idx == cursor))
       end
-      lines
+      [lines, starts]
     end
 
     def date_separator(t, width)
@@ -423,20 +579,24 @@ module Slork
       fit(colorize("#{text}#{fill}", 90), width)
     end
 
-    def message_lines(m, t, width)
+    def message_lines(m, t, width, gutter: false, cursor: false)
+      mark = gutter ? (cursor ? "▸ " : "  ") : ""
+      content_width = width - mark.length
+
       prefix = "#{t.strftime("%H:%M")}  "
       author = m[:author].to_s
       text = m[:text].to_s
 
       if text.empty?
-        return [fit("#{prefix}#{colorize(author, author_color(m[:user]))} #{colorize("[#{m[:subtype] || "message"}]", DIM)}", width)]
+        line = "#{prefix}#{colorize(author, author_color(m[:user]))} #{colorize("[#{m[:subtype] || "message"}]", DIM)}"
+        return [fit("#{mark}#{line}", width)]
       end
 
       head = prefix.length + author.length + 2
-      body_w = [width - head, 10].max
+      body_w = [content_width - head, 10].max
       indent = " " * head
       authored = "#{prefix}#{colorize(author, author_color(m[:user]))}: "
-      text = "#{text}#{reactions_suffix(m)}"
+      text = "#{text}#{reactions_suffix(m)}#{thread_suffix(m)}"
 
       lines = []
       first_line = true
@@ -449,7 +609,7 @@ module Slork
           first_line = false
         end
       end
-      lines.map { |l| fit(l, width) }
+      lines.map { |l| fit("#{mark}#{l}", width) }
     end
 
     def reactions_suffix(m)
@@ -457,6 +617,13 @@ module Slork
       return "" if reactions.nil? || reactions.empty?
 
       "  " + reactions.map { |name, count| ":#{name}: #{count}" }.join("  ")
+    end
+
+    def thread_suffix(m)
+      count = m[:reply_count].to_i
+      return "" if count.zero?
+
+      "  ↳ #{count} #{count == 1 ? "reply" : "replies"}"
     end
 
     def author_color(user_id)
@@ -469,7 +636,10 @@ module Slork
       case @mode
       when :compose then "> #{@compose}"
       when :filter then "/ #{@filter}"
-      else colorize(HINTS, DIM)
+      when :thread then colorize("PgUp/PgDn scroll · i reply in thread · q/Esc back", DIM)
+      else
+        prefix = @focus == :messages ? "j/k message · t open thread · Tab/Esc sidebar · " : ""
+        colorize(prefix + HINTS, DIM)
       end
     end
 
@@ -481,7 +651,7 @@ module Slork
     end
 
     def cursor_escape(rows)
-      return "\e[?25l" if @mode == :list
+      return "\e[?25l" if @mode == :list || @mode == :thread
 
       col = cursor_col + 1
       "\e[#{rows - 1};#{col}H\e[?25h"

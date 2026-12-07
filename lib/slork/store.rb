@@ -12,6 +12,7 @@ module Slork
       @users = {}
       @channels = []
       @history = {}
+      @threads = {}
       @mutex = Mutex.new
     end
 
@@ -68,6 +69,31 @@ module Slork
       @mutex.synchronize { @history.delete(channel_id) }
     end
 
+    # A thread's messages (parent + replies), oldest first.
+    def thread(channel_id, ts)
+      key = [channel_id, ts]
+      cached = @mutex.synchronize { @threads[key] }
+      return cached if cached
+
+      msgs = @client.replies(channel: channel_id, ts: ts).map { |m| normalize(m) }
+      msgs = msgs.sort_by { |m| m[:ts].to_f }
+      @mutex.synchronize { @threads[key] ||= msgs }
+      msgs
+    end
+
+    def thread_cached?(channel_id, ts)
+      @mutex.synchronize { @threads.key?([channel_id, ts]) }
+    end
+
+    def refresh_thread(channel_id, ts)
+      uncache_thread(channel_id, ts)
+      thread(channel_id, ts)
+    end
+
+    def uncache_thread(channel_id, ts)
+      @mutex.synchronize { @threads.delete([channel_id, ts]) }
+    end
+
     # Ingest a raw Socket Mode event. Returns true when a cached
     # history was updated.
     def ingest_event(event)
@@ -122,6 +148,8 @@ module Slork
         text: render_text(msg["text"].to_s),
         subtype: msg["subtype"],
         reactions: reactions(msg),
+        thread_ts: msg["thread_ts"],
+        reply_count: msg["reply_count"].to_i,
       }
     end
 
@@ -137,15 +165,31 @@ module Slork
       return false if channel_id.nil? || ts.zero?
 
       normalized = normalize(event)
-      @mutex.synchronize do
-        list = @history[channel_id]
-        next false unless list
-        next false if list.any? { |m| m[:ts].to_f == ts }
 
-        index = list.find_index { |m| m[:ts].to_f > ts } || list.length
-        list.insert(index, normalized)
-        true
+      @mutex.synchronize do
+        target =
+          if thread_reply?(event)
+            @threads[[channel_id, event["thread_ts"]]]
+          else
+            @history[channel_id]
+          end
+        next false unless target
+        insert_sorted(target, normalized)
       end
+    end
+
+    def thread_reply?(event)
+      thread_ts = event["thread_ts"]
+      !thread_ts.nil? && thread_ts != event["ts"]
+    end
+
+    def insert_sorted(list, normalized)
+      ts = normalized[:ts].to_f
+      return false if list.any? { |m| m[:ts].to_f == ts }
+
+      index = list.find_index { |m| m[:ts].to_f > ts } || list.length
+      list.insert(index, normalized)
+      true
     end
 
     def ingest_reaction(event, delta)
