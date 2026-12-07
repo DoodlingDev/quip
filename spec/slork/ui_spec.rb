@@ -74,8 +74,8 @@ RSpec.describe Slork::UI do
     it "appends reaction names and counts" do
       out = lines_for(text: "yo", reactions: { "tada" => 2, "pirate-ralph" => 1 })
       expect(out.join).to include(
-        "\e[#{described_class::EMOJI_COLOR}m:tada:\e[0m 2",
-        "\e[#{described_class::EMOJI_COLOR}m:pirate-ralph:\e[0m 1"
+        "\e[#{ui.send(:emoji_color, "tada")}m:tada:\e[0m 2",
+        "\e[#{ui.send(:emoji_color, "pirate-ralph")}m:pirate-ralph:\e[0m 1"
       )
     end
 
@@ -659,6 +659,19 @@ RSpec.describe Slork::UI do
     end
   end
 
+  describe "emoji_color" do
+    it "is deterministic across instances and independent of process hash salt" do
+      ui2 = described_class.new(client: double("client"), store: store, me: me)
+      expect(ui.send(:emoji_color, "joy")).to eq(ui2.send(:emoji_color, "joy"))
+      expect(ui.send(:emoji_color, "tada")).to eq(described_class::PALETTE[Zlib.crc32("tada") % described_class::PALETTE.size])
+    end
+
+    it "spreads shortcodes across the palette" do
+      colors = Array.new(24) { |i| ui.send(:emoji_color, "emoji#{format("%04d", i * 7919)}") }
+      expect(colors.uniq.size).to be >= 6
+    end
+  end
+
   describe "emoji coloring" do
     let(:cs) { Slork::Store::CODE_START }
     let(:ce) { Slork::Store::CODE_END }
@@ -667,28 +680,40 @@ RSpec.describe Slork::UI do
       ui.send(:render_message_text, text, [])
     end
 
+    def emoji_span(name)
+      "\e[#{ui.send(:emoji_color, name)}m:#{name}:\e[0m"
+    end
+
     it "colors emoji shortcodes in message text" do
-      expect(styled("ha :joy: yes")).to eq("ha \e[#{described_class::EMOJI_COLOR}m:joy:\e[0m yes")
+      expect(styled("ha :joy: yes")).to eq("ha #{emoji_span("joy")} yes")
+    end
+
+    it "gives each shortcode its own consistent color" do
+      expect(styled(":tada: :joy: :tada:")).to eq(
+        [emoji_span("tada"), emoji_span("joy"), emoji_span("tada")].join(" ")
+      )
     end
 
     it "colors variant shortcodes with digits, underscores and dashes" do
-      out = styled(":tada: :wave_2: :plus-one:")
-      expect(out.scan(/\e\[#{described_class::EMOJI_COLOR}m([^\e]+)\e\[0m/).flatten).to eq([":tada:", ":wave_2:", ":plus-one:"])
+      expect(styled(":tada: :wave_2: :plus-one:")).to eq(
+        [emoji_span("tada"), emoji_span("wave_2"), emoji_span("plus-one")].join(" ")
+      )
     end
 
     it "leaves single colons and empty pairs alone" do
-      expect(styled("10:30 a:b : :x:")).to eq("10:30 a:b : \e[#{described_class::EMOJI_COLOR}m:x:\e[0m")
+      expect(styled("10:30 a:b : :x:")).to eq("10:30 a:b : #{emoji_span("x")}")
     end
 
     it "does not color emoji inside code spans" do
       expect(styled("plain :joy: #{cs}:joy:#{ce}")).to eq(
-        "plain \e[#{described_class::EMOJI_COLOR}m:joy:\e[0m \e[#{described_class::CODE_STYLE}m:joy:\e[0m"
+        "plain #{emoji_span("joy")} \e[#{described_class::CODE_STYLE}m:joy:\e[0m"
       )
     end
 
     it "colors emoji in reactions the same way as in text" do
-      lines = ui.send(:message_lines, { ts: "1.0", user: "U1", author: "Alice", text: "yo", subtype: nil, reactions: { "joy" => 1 } }, Time.at(0), 60)
-      expect(lines.join.scan(/\e\[#{described_class::EMOJI_COLOR}m:joy:\e\[0m/).size).to eq(1)
+      lines = ui.send(:message_lines, { ts: "1.0", user: "U1", author: "Alice", text: "ha :joy:", subtype: nil, reactions: { "joy" => 1 } }, Time.at(0), 60)
+      expect(lines.join.scan(/\e\[\d+m:joy:\e\[0m/).size).to eq(2)
+      expect(lines.join.scan(/#{Regexp.escape(emoji_span("joy"))}/).size).to eq(2)
     end
   end
 end
