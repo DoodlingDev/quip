@@ -27,10 +27,13 @@ module Slork
     GLYPHS = { "public" => "#", "private" => "#", "dm" => "@", "mpim" => "@" }.freeze
     HINTS = "up/down select · PgUp/PgDn scroll · i compose · / filter · r reload · q quit"
 
+    attr_writer :realtime_state
+
     def initialize(client:, store:, me: nil)
       @client = client
       @store = store
       @me = me
+      @realtime_state = nil
       @visible = store.channels
       @selected = 0
       @list_offset = 0
@@ -79,6 +82,10 @@ module Slork
       end
       $stdout.write("\e[?1049l\e[?25h")
       $stdout.flush
+    end
+
+    def mark_dirty
+      @dirty = true
     end
 
     def preload
@@ -311,7 +318,13 @@ module Slork
 
     def title_line
       who = @me ? "#{@me["user"]} @ #{@me["team"]}" : "slork"
-      "#{colorize("slork v#{Slork::VERSION}", BOLD)}  #{colorize(who, DIM)}"
+      base = "#{colorize("slork v#{Slork::VERSION}", BOLD)}  #{colorize(who, DIM)}"
+      live = case @realtime_state
+      when :connected then "  " + colorize("● live", 32)
+      when :disconnected then "  " + colorize("○ reconnecting", 33)
+      else ""
+      end
+      base + live
     end
 
     def body_block(height, cols)

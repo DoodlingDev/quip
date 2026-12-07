@@ -5,6 +5,9 @@ GEM
     cli-ui (2.7.0)
     diff-lcs (1.6.2)
     dotenv (3.2.0)
+    em-websocket (0.5.3)
+      eventmachine (>= 0.12.9)
+      http_parser.rb (~> 0)
     eventmachine (1.2.7)
     faraday (2.15.1)
       faraday-net_http (>= 2.0, < 3.6)
@@ -22,6 +25,7 @@ GEM
       websocket-driver (>= 0.9.0)
     hashie (6.0.0)
       logger
+    http_parser.rb (0.8.1)
     json (3.2.0)
     logger (1.7.0)
     multipart-post (2.4.1)
@@ -63,6 +67,7 @@ PLATFORMS
 DEPENDENCIES
   cli-ui
   dotenv
+  em-websocket (~> 0.5.3)
   faye-websocket
   rspec
   slack-ruby-client
@@ -72,6 +77,7 @@ CHECKSUMS
   cli-ui (2.7.0) sha256=e36147f2e8088796b996f0560f577bd1599f2b6aa3c374fe09fff59af5589c35
   diff-lcs (1.6.2) sha256=9ae0d2cba7d4df3075fe8cd8602a8604993efc0dfa934cff568969efb1909962
   dotenv (3.2.0) sha256=e375b83121ea7ca4ce20f214740076129ab8514cd81378161f11c03853fe619d
+  em-websocket (0.5.3) sha256=f56a92bde4e6cb879256d58ee31f124181f68f8887bd14d53d5d9a292758c6a8
   eventmachine (1.2.7) sha256=994016e42aa041477ba9cff45cbe50de2047f25dd418eba003e84f0d16560972
   faraday (2.15.1) sha256=8708154deda739c5e86cc42b74960e23e8491fce0eba9e11639a6a34b1ac288f
   faraday-mashify (1.0.3) sha256=d8855ca94e6ea46d2ef3e4ba0f03f868aec7d8fe0a5888a4548c972d7c946169
@@ -79,6 +85,7 @@ CHECKSUMS
   faraday-net_http (3.5.0) sha256=2e7094c34e38754ee048cc3df47376f8657005d9375f8473bce1c3b526a22e36
   faye-websocket (0.13.1) sha256=d283b9d26614de5f6537c5227c0c0726af89ce744bee2da7e9d666dd62f9ff68
   hashie (6.0.0) sha256=0896391e9fc7a259bfe02abbb1a026b3e142e2f464e10255261d50a0eda18e3e
+  http_parser.rb (0.8.1) sha256=9ae8df145b39aa5398b2f90090d651c67bd8e2ebfe4507c966579f641e11097a
   json (3.2.0) sha256=4a4e222a9ee6ffb296ab3171b6b39d85fec83afc4e7b57eee17edf68c74aec87
   logger (1.7.0) sha256=196edec7cc44b66cfb40f9755ce11b392f21f7967696af15d274dde7edff0203
   multipart-post (2.4.1) sha256=9872d03a8e552020ca096adadbf5e3cb1cd1cdd6acd3c161136b8a5737cdb4a8
