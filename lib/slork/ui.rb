@@ -26,6 +26,8 @@ module Slork
 
     PALETTE = [33, 36, 32, 35, 34, 31, 93, 96, 92, 95, 94, 91].freeze
     CODE_STYLE = "33;48;5;236"
+    EMOJI_COLOR = 35
+    EMOJI_RE = /:[\w+-]+:/
     GLYPHS = { "public" => "#", "private" => "#", "dm" => "@", "mpim" => "@" }.freeze
 
     attr_writer :realtime_state
@@ -952,7 +954,7 @@ module Slork
       reactions = m[:reactions]
       return "" if reactions.nil? || reactions.empty?
 
-      "  " + reactions.map { |name, count| ":#{name}: #{count}" }.join("  ")
+      "  " + reactions.map { |name, count| "#{colorize(":#{name}:", EMOJI_COLOR)} #{count}" }.join("  ")
     end
 
     def colorize_links(text, links)
@@ -979,9 +981,13 @@ module Slork
         if i.odd?
           part[1...-1].split("\n", -1).map { |line| colorize(line, CODE_STYLE) }.join("\n")
         else
-          colorize_links(part, links)
+          colorize_emoji(colorize_links(part, links))
         end
       end.join
+    end
+
+    def colorize_emoji(text)
+      text.gsub(EMOJI_RE) { |emoji| colorize(emoji, EMOJI_COLOR) }
     end
 
     def thread_suffix(m)
