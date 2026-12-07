@@ -8,6 +8,9 @@ module Slork
     MESSAGE_SUBTYPES = %w[bot_message me_message thread_broadcast].freeze
     LINK_RE = %r{<(https?://[^|>]+)(?:\|([^>]+))?>}
     BARE_URL_RE = %r{https?://[^\s<>]+}
+    CODE_RE = /```([\s\S]*?)```|`([^`\n]+?)`/
+    CODE_START = "\uE000"
+    CODE_END = "\uE001"
 
     def initialize(client)
       @client = client
@@ -266,18 +269,37 @@ module Slork
     end
 
     def extract_links(raw)
+      plain = code_segments(raw).reject { |s| s[:code] }.map { |s| s[:text] }.join("\n")
       links = []
-      raw.scan(LINK_RE) do |url, label|
+      plain.scan(LINK_RE) do |url, label|
         links << { url: url, label: label.to_s.empty? ? url : label }
       end
-      raw.gsub(/<[^>]*>/, "").scan(BARE_URL_RE) do |u|
+      plain.gsub(/<[^>]*>/, "").scan(BARE_URL_RE) do |u|
         clean = self.class.clean_url(u)
         links << { url: clean, label: clean } unless clean.empty? || links.any? { |l| l[:url] == clean }
       end
       links
     end
 
+    def code_segments(text)
+      segments = []
+      pos = 0
+      while (m = CODE_RE.match(text, pos))
+        segments << { text: text[pos...m.begin(0)], code: false }
+        inner = m[1] || m[2]
+        inner = inner.sub(/\A\n/, "").sub(/\n\z/, "") if m[1]
+        segments << { text: inner, code: true }
+        pos = m.end(0)
+      end
+      segments << { text: text[pos..].to_s, code: false }
+      segments
+    end
+
     def render_text(text)
+      code_segments(text).map { |seg| seg[:code] ? "#{CODE_START}#{seg[:text]}#{CODE_END}" : render_plain(seg[:text]) }.join
+    end
+
+    def render_plain(text)
       text
         .gsub(/<@(U[A-Z0-9]+)(?:\|[^>]*)?>/) { "@#{user_name(Regexp.last_match(1))}" }
         .gsub(/<!(here|channel)\|[^>]*>/i, "@\1")
