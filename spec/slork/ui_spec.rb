@@ -642,6 +642,23 @@ RSpec.describe Slork::UI do
     end
   end
 
+  describe "author_color" do
+    it "is deterministic across instances and independent of process hash salt" do
+      ui2 = described_class.new(client: double("client"), store: store, me: me)
+      expect(ui.send(:author_color, "U03CW2J5ALU")).to eq(ui2.send(:author_color, "U03CW2J5ALU"))
+      expect(ui.send(:author_color, "U123")).to eq(described_class::PALETTE[Zlib.crc32("U123") % described_class::PALETTE.size])
+    end
+
+    it "spreads users across the palette" do
+      colors = Array.new(24) { |i| ui.send(:author_color, "U#{format("%04d", i * 7919)}") }
+      expect(colors.uniq.size).to be >= 6
+    end
+
+    it "grays out unknown authors" do
+      expect(ui.send(:author_color, nil)).to eq(90)
+    end
+  end
+
   describe "emoji coloring" do
     let(:cs) { Slork::Store::CODE_START }
     let(:ce) { Slork::Store::CODE_END }

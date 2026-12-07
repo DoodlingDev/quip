@@ -4,6 +4,7 @@ require "io/console"
 require "cli/ui"
 require "time"
 require "date"
+require "zlib"
 
 require_relative "slack_client"
 require_relative "store"
@@ -1000,7 +1001,7 @@ module Slork
     def author_color(user_id)
       return 90 if user_id.nil?
 
-      PALETTE[user_id.hash % PALETTE.size]
+      PALETTE[Zlib.crc32(user_id) % PALETTE.size]
     end
 
     def input_line
