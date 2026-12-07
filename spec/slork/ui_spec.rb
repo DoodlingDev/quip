@@ -100,18 +100,141 @@ RSpec.describe Slork::UI do
     end
 
     it "renders cached messages" do
-      out = ui.send(:visible_message_lines, 10, 60)
+      out = ui.send(:channel_lines, 10, 60)
       expect(out.join).to include("Alice", "hi")
     end
 
     it "shows loading when the channel is not cached" do
       allow(store).to receive(:cached?).and_return(false)
-      expect(ui.send(:visible_message_lines, 10, 60).first).to include("loading")
+      expect(ui.send(:channel_lines, 10, 60).first).to include("loading")
     end
 
     it "shows the error when a fetch failed" do
       ui.instance_variable_set(:@fetch_errors, { "C1" => "boom" })
-      expect(ui.send(:visible_message_lines, 10, 60).first).to include("failed to load", "boom")
+      expect(ui.send(:channel_lines, 10, 60).first).to include("failed to load", "boom")
+    end
+  end
+
+  describe "threads" do
+    let(:channel) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:history) do
+      [
+        { ts: "1.0", user: "U1", author: "Alice", text: "parent", subtype: nil, thread_ts: "1.0", reply_count: 1 },
+      ]
+    end
+    let(:thread_msgs) do
+      [
+        { ts: "1.0", user: "U1", author: "Alice", text: "parent", subtype: nil, thread_ts: "1.0", reply_count: 1 },
+        { ts: "2.0", user: "U2", author: "Bob", text: "reply", subtype: nil, thread_ts: "1.0", reply_count: 0 },
+      ]
+    end
+    let(:store) do
+      instance_double(
+        Slork::Store,
+        channels: [channel],
+        cached?: true,
+        history: history,
+        thread: thread_msgs
+      )
+    end
+
+    it "opens a thread for the cursor message" do
+      ui.instance_variable_set(:@visible, [channel])
+      ui.instance_variable_set(:@focus, :messages)
+      ui.instance_variable_set(:@msg_cursor, 0)
+      ui.send(:open_thread)
+      expect(store).to have_received(:thread).with("C1", "1.0")
+      expect(ui.instance_variable_get(:@mode)).to eq(:thread)
+      expect(ui.instance_variable_get(:@thread)).to eq({ channel_id: "C1", ts: "1.0" })
+    end
+
+    it "does nothing when focus is on the sidebar" do
+      ui.instance_variable_set(:@visible, [channel])
+      ui.send(:open_thread)
+      expect(ui.instance_variable_get(:@mode)).to eq(:list)
+    end
+
+    it "reports fetch failures without entering thread mode" do
+      allow(store).to receive(:thread).and_raise("boom")
+      ui.instance_variable_set(:@visible, [channel])
+      ui.instance_variable_set(:@focus, :messages)
+      ui.instance_variable_set(:@msg_cursor, 0)
+      ui.send(:open_thread)
+      expect(ui.instance_variable_get(:@mode)).to eq(:list)
+      expect(ui.instance_variable_get(:@status)).to eq(["thread failed: boom", true])
+    end
+
+    it "closes back to the channel view" do
+      ui.instance_variable_set(:@mode, :thread)
+      ui.instance_variable_set(:@thread, { channel_id: "C1", ts: "1.0" })
+      ui.send(:close_thread)
+      expect(ui.instance_variable_get(:@mode)).to eq(:list)
+      expect(ui.instance_variable_get(:@thread)).to be_nil
+    end
+
+    it "renders parent and replies in thread mode" do
+      ui.instance_variable_set(:@mode, :thread)
+      ui.instance_variable_set(:@thread, { channel_id: "C1", ts: "1.0" })
+      out = ui.send(:pane_message_lines, 10, 60)
+      expect(out.join).to include("parent", "reply")
+    end
+
+    it "keeps the thread view visible while composing a reply" do
+      ui.instance_variable_set(:@mode, :compose)
+      ui.instance_variable_set(:@compose_in_thread, true)
+      ui.instance_variable_set(:@thread, { channel_id: "C1", ts: "1.0" })
+      expect(ui.send(:pane_header, 60)).to include("↳ thread")
+      expect(ui.send(:pane_message_lines, 10, 60).join).to include("parent", "reply")
+    end
+
+    it "posts compose text as a thread reply" do
+      client = double("client")
+      ui2 = described_class.new(client: client, store: store, me: me)
+      allow(ui2).to receive(:render)
+      ui2.instance_variable_set(:@visible, [channel])
+      ui2.instance_variable_set(:@mode, :compose)
+      ui2.instance_variable_set(:@compose_in_thread, true)
+      ui2.instance_variable_set(:@thread, { channel_id: "C1", ts: "1.0" })
+      ui2.instance_variable_set(:@compose, "my reply")
+      expect(client).to receive(:post).with(channel: "C1", text: "my reply", thread_ts: "1.0")
+      expect(store).to receive(:refresh_thread).with("C1", "1.0")
+      ui2.send(:send_compose)
+      expect(ui2.instance_variable_get(:@mode)).to eq(:thread)
+      expect(ui2.instance_variable_get(:@compose_in_thread)).to eq(false)
+    end
+  end
+
+  describe "#thread_suffix and gutter" do
+    it "shows pluralized reply counts" do
+      expect(ui.send(:thread_suffix, reply_count: 3)).to eq("  ↳ 3 replies")
+      expect(ui.send(:thread_suffix, reply_count: 1)).to eq("  ↳ 1 reply")
+      expect(ui.send(:thread_suffix, reply_count: 0)).to eq("")
+      expect(ui.send(:thread_suffix, {})).to eq("")
+    end
+
+    it "marks only the cursor message with the gutter" do
+      msgs = [
+        { ts: "1.0", user: "U1", author: "Alice", text: "one", subtype: nil },
+        { ts: "1.1", user: "U2", author: "Bob", text: "two", subtype: nil },
+      ]
+      lines, starts = ui.send(:wrap_messages, msgs, 60, gutter: true, cursor: 1)
+      expect(lines[starts[1]]).to include("▸")
+      expect(lines[starts[0]]).to include("  #{Time.at(1.0).strftime("%H:%M")}")
+      expect(lines[starts[0]]).not_to include("▸")
+    end
+
+    it "moves the message cursor within bounds" do
+      channel = Slork::Store::Channel.new(id: "C1", kind: "public", label: "general")
+      msgs = (1..5).map { |i| { ts: "#{i}.0", user: "U1", author: "A", text: "m#{i}", subtype: nil } }
+      store = instance_double(Slork::Store, channels: [channel], cached?: true, history: msgs)
+      ui2 = described_class.new(client: double("client"), store: store, me: me)
+      ui2.instance_variable_set(:@visible, [channel])
+      ui2.instance_variable_set(:@focus, :messages)
+      ui2.send(:move_msg_cursor, 1)
+      ui2.send(:move_msg_cursor, -10)
+      expect(ui2.instance_variable_get(:@msg_cursor)).to eq(0)
+      ui2.send(:move_msg_cursor, 100)
+      expect(ui2.instance_variable_get(:@msg_cursor)).to eq(4)
     end
   end
 

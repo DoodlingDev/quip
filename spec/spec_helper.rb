@@ -6,13 +6,15 @@ require "logger"
 
 # Minimal stand-in for Slork::SlackClient used by Store specs.
 class FakeSlack
-  attr_reader :history_calls, :posts, :history_data
+  attr_reader :history_calls, :posts, :history_data, :replies_calls, :replies_data
 
-  def initialize(channels: [], users: [], history: {})
+  def initialize(channels: [], users: [], history: {}, replies: {})
     @channels = channels
     @users = users
     @history_data = history
+    @replies_data = replies
     @history_calls = []
+    @replies_calls = []
     @posts = []
   end
 
@@ -29,8 +31,13 @@ class FakeSlack
     (@history_data[channel] || []).map { |m| m.merge("ok" => true) }.reverse
   end
 
-  def post(channel:, text:)
-    @posts << { channel: channel, text: text }
+  def replies(channel:, ts:, limit: 1000)
+    @replies_calls << { channel: channel, ts: ts }
+    @replies_data["#{channel}:#{ts}"] || []
+  end
+
+  def post(channel:, text:, thread_ts: nil)
+    @posts << { channel: channel, text: text, thread_ts: thread_ts }
     { "ok" => true, "channel" => channel, "ts" => "1.0" }
   end
 end
