@@ -200,7 +200,7 @@ module Slork
       when :home then @scroll = 100_000
       when :end then @scroll = 0
       when "i", :enter then start_compose
-      when "/" then @mode = :filter
+      when "/" then @filter = ""; apply_filter; @mode = :filter
       when "t" then open_thread
       when "r" then reload_channel
       when "q", "\x04" then @running = false
