@@ -291,6 +291,38 @@ RSpec.describe Slork::UI do
     end
   end
 
+  describe "filter" do
+    let(:general) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:random) { Slork::Store::Channel.new(id: "C2", kind: "public", label: "random") }
+    let(:all) { [general, random] }
+    let(:store) do
+      inst = instance_double(Slork::Store, channels: all, history: {})
+      allow(inst).to receive(:filter) do |q|
+        q.to_s.empty? ? all : all.select { |c| c.label.include?(q) }
+      end
+      inst
+    end
+
+    it "clears the previous filter and shows the full list when opening with /" do
+      ui = described_class.new(client: double("client"), store: store, me: me)
+      ui.instance_variable_set(:@filter, "gen")
+      ui.instance_variable_set(:@visible, [general])
+      ui.send(:list_key, "/")
+      expect(ui.instance_variable_get(:@filter)).to eq("")
+      expect(ui.instance_variable_get(:@visible)).to eq(all)
+      expect(ui.instance_variable_get(:@mode)).to eq(:filter)
+    end
+
+    it "exits to the unfiltered list when Enter sends an empty filter" do
+      ui = described_class.new(client: double("client"), store: store, me: me)
+      ui.send(:list_key, "/")
+      ui.send(:filter_key, :enter)
+      expect(ui.instance_variable_get(:@mode)).to eq(:list)
+      expect(ui.instance_variable_get(:@filter)).to eq("")
+      expect(ui.instance_variable_get(:@visible)).to eq(all)
+    end
+  end
+
   describe "grouped sidebar" do
     let(:general) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
     let(:random) { Slork::Store::Channel.new(id: "C2", kind: "public", label: "random") }
