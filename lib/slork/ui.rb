@@ -6,6 +6,7 @@ require "time"
 require "date"
 
 require_relative "slack_client"
+require_relative "store"
 require_relative "version"
 
 module Slork
@@ -25,7 +26,6 @@ module Slork
 
     PALETTE = [33, 36, 32, 35, 34, 31, 93, 96, 92, 95, 94, 91].freeze
     GLYPHS = { "public" => "#", "private" => "#", "dm" => "@", "mpim" => "@" }.freeze
-    HINTS = "up/down select · PgUp/PgDn scroll · i compose · / filter · r reload · q quit"
 
     attr_writer :realtime_state
 
@@ -55,6 +55,7 @@ module Slork
       @focus = :sidebar
       @msg_cursor = nil
       @thread = nil
+      @link_cursor = 0
       @fetch_errors = {}
       @fetching = true
       @throttle_until = 0.0
@@ -186,6 +187,7 @@ module Slork
       when :compose then compose_key(key)
       when :thread then thread_key(key)
       when :prompt then prompt_key(key)
+      when :link then link_key(key)
       end
     end
 
@@ -202,6 +204,7 @@ module Slork
       when "i", :enter then start_compose
       when "/" then @filter = ""; apply_filter; @mode = :filter
       when "t" then open_thread
+      when "o" then open_links
       when "r" then reload_channel
       when "q", "\x04" then @running = false
       when :esc then unfocus_messages
@@ -230,6 +233,15 @@ module Slork
       when :home then @scroll = 100_000
       when :end then @scroll = 0
       when "i", :enter then start_compose(thread: true)
+      end
+    end
+
+    def link_key(key)
+      case key
+      when :esc, "q" then @mode = :list
+      when :up, "k" then @link_cursor = [@link_cursor - 1, 0].max
+      when :down, "j" then @link_cursor = [@link_cursor + 1, [focused_message_links.length - 1, 0].max].min
+      when :enter, "o" then open_selected_link
       end
     end
 
@@ -340,6 +352,51 @@ module Slork
       @mode = :list
       @thread = nil
       @scroll = 0
+    end
+
+    def focused_message_links
+      ch = current_channel
+      return [] if ch.nil? || @msg_cursor.nil? || !@store.cached?(ch.id)
+
+      msg = @store.history(ch.id)[@msg_cursor]
+      (msg && msg[:links]) || []
+    end
+
+    def open_links
+      return unless @focus == :messages
+
+      links = focused_message_links
+      if links.empty?
+        @status = ["no links in this message", false]
+      elsif links.length == 1
+        open_link(links.first[:url])
+      else
+        @link_cursor = 0
+        @mode = :link
+        @status = nil
+      end
+    end
+
+    def open_selected_link
+      links = focused_message_links
+      @mode = :list
+      return if links.empty?
+
+      open_link(links[@link_cursor.to_i][:url])
+    end
+
+    def open_link(url)
+      @status = ["opening #{url}", false]
+      begin
+        pid = Process.spawn(*browser_command(url), in: "/dev/null", out: "/dev/null", err: "/dev/null")
+        Process.detach(pid)
+      rescue StandardError => e
+        @status = ["open failed: #{e.message}", true]
+      end
+    end
+
+    def browser_command(url, platform = RUBY_PLATFORM)
+      platform.to_s.include?("darwin") ? ["open", url] : ["xdg-open", url]
     end
 
     def start_compose(thread: false)
@@ -775,7 +832,27 @@ module Slork
     end
 
     def pane_message_lines(height, width)
+      return link_picker_lines(height, width) if @mode == :link
+
       thread_context? ? thread_lines(height, width) : channel_lines(height, width)
+    end
+
+    def link_picker_lines(height, width)
+      links = focused_message_links
+      return [colorize("no links to show", DIM)] if links.empty?
+
+      lines = [colorize("links in this message:", DIM), ""]
+      links.each_with_index do |link, i|
+        text = "#{i + 1}. #{link[:label]}"
+        text += "  #{colorize(link[:url], DIM)}" if link[:label] != link[:url]
+        lines <<
+          if i == @link_cursor
+            colorize(fit("  #{text}", width), "7;1")
+          else
+            fit("  #{text}", width)
+          end
+      end
+      lines
     end
 
     def thread_context?
@@ -843,7 +920,7 @@ module Slork
 
       prefix = "#{t.strftime("%H:%M")}  "
       author = m[:author].to_s
-      text = m[:text].to_s
+      text = colorize_links(m[:text].to_s, m[:links])
 
       if text.empty?
         line = "#{prefix}#{colorize(author, author_color(m[:user]))} #{colorize("[#{m[:subtype] || "message"}]", DIM)}"
@@ -877,6 +954,24 @@ module Slork
       "  " + reactions.map { |name, count| ":#{name}: #{count}" }.join("  ")
     end
 
+    def colorize_links(text, links)
+      out = text.gsub(Store::BARE_URL_RE) do |u|
+        clean = Store.clean_url(u)
+        suffix = u[clean.length..].to_s
+        "#{colorize(clean, 34)}#{suffix}"
+      end
+      (links || []).each do |link|
+        label = link[:label].to_s
+        next if label.empty? || label == link[:url]
+
+        idx = out.index(label)
+        next if idx.nil?
+
+        out = +"" << out[0...idx] << colorize(label, 34) << out[(idx + label.length)..].to_s
+      end
+      out
+    end
+
     def thread_suffix(m)
       count = m[:reply_count].to_i
       return "" if count.zero?
@@ -896,9 +991,10 @@ module Slork
       when :filter then "/ #{@filter}"
       when :prompt then "#{prompt_label}: #{@prompt_input}"
       when :thread then colorize("PgUp/PgDn scroll · i reply in thread · q/Esc back", DIM)
+      when :link then colorize("j/k select · Enter open in browser · Esc cancel", DIM)
       else
         if @focus == :messages
-          colorize("j/k message · t open thread · Tab/Esc sidebar · " + HINTS, DIM)
+          colorize("j/k message · t thread · o links · Tab/Esc sidebar · i compose · q quit", DIM)
         elsif @sidebar_mode == :pinned
           colorize("j/k select · A browse all · a pin · x unpin · g group · i compose · / filter · q quit", DIM)
         else
@@ -919,7 +1015,7 @@ module Slork
     end
 
     def cursor_escape(rows)
-      return "\e[?25l" if @mode == :list || @mode == :thread
+      return "\e[?25l" if [:list, :thread, :link].include?(@mode)
 
       col = cursor_col + 1
       "\e[#{rows - 1};#{col}H\e[?25h"

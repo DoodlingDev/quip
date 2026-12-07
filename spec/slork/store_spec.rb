@@ -276,4 +276,49 @@ RSpec.describe Slork::Store do
       expect(store.history("C1").map { |m| m[:ts] }).to eq(%w[6.0 100.0])
     end
   end
+
+  describe "links" do
+    it "extracts labeled links and bare urls from message text" do
+      fake = FakeSlack.new(
+        channels: [channel(id: "C1", kind: "public", label: "general")],
+        history: {
+          "C1" => [
+            message(ts: "1.0", text: "see <https://example.com|our docs> and https://slack.com/help."),
+          ],
+        }
+      )
+      msgs = described_class.new(fake).tap(&:load!).history("C1")
+      expect(msgs.first[:links]).to eq(
+        [
+          { url: "https://example.com", label: "our docs" },
+          { url: "https://slack.com/help", label: "https://slack.com/help" },
+        ]
+      )
+    end
+
+    it "uses the url as the label when a link has no label text" do
+      fake = FakeSlack.new(
+        channels: [channel(id: "C1", kind: "public", label: "general")],
+        history: { "C1" => [message(ts: "1.0", text: "<https://x.co>")] }
+      )
+      msgs = described_class.new(fake).tap(&:load!).history("C1")
+      expect(msgs.first[:links]).to eq([{ url: "https://x.co", label: "https://x.co" }])
+    end
+
+    it "does not treat urls inside other markup as bare links" do
+      fake = FakeSlack.new(
+        channels: [channel(id: "C1", kind: "public", label: "general")],
+        history: { "C1" => [message(ts: "1.0", text: "ping <@U1> in #general")] }
+      )
+      msgs = described_class.new(fake).tap(&:load!).history("C1")
+      expect(msgs.first[:links]).to eq([])
+    end
+
+    it "keeps a single closing paren that balances an opening one" do
+      expect(described_class.clean_url("https://en.wikipedia.org/wiki/Ruby_(programming_language)")).to eq(
+        "https://en.wikipedia.org/wiki/Ruby_(programming_language)"
+      )
+      expect(described_class.clean_url("https://x.co/a)")).to eq("https://x.co/a")
+    end
+  end
 end

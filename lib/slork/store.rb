@@ -6,6 +6,8 @@ module Slork
 
     KIND_ORDER = { "dm" => 0, "mpim" => 1, "private" => 2, "public" => 3, "other" => 9 }.freeze
     MESSAGE_SUBTYPES = %w[bot_message me_message thread_broadcast].freeze
+    LINK_RE = %r{<(https?://[^|>]+)(?:\|([^>]+))?>}
+    BARE_URL_RE = %r{https?://[^\s<>]+}
 
     def initialize(client)
       @client = client
@@ -184,7 +186,14 @@ module Slork
         reactions: reactions(msg),
         thread_ts: msg["thread_ts"],
         reply_count: msg["reply_count"].to_i,
+        links: extract_links(msg["text"].to_s),
       }
+    end
+
+    def self.clean_url(u)
+      c = u.sub(/[\s.,;:!?]+\z/, "")
+      c = c.sub(/\)\z/, "") if c.count(")") > c.count("(")
+      c
     end
 
     def reactions(msg)
@@ -254,6 +263,18 @@ module Slork
       return user_name(msg["user"]) if msg["user"]
 
       msg["username"] || "slack"
+    end
+
+    def extract_links(raw)
+      links = []
+      raw.scan(LINK_RE) do |url, label|
+        links << { url: url, label: label.to_s.empty? ? url : label }
+      end
+      raw.gsub(/<[^>]*>/, "").scan(BARE_URL_RE) do |u|
+        clean = self.class.clean_url(u)
+        links << { url: clean, label: clean } unless clean.empty? || links.any? { |l| l[:url] == clean }
+      end
+      links
     end
 
     def render_text(text)
