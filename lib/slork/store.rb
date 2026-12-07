@@ -68,26 +68,16 @@ module Slork
       @mutex.synchronize { @history.delete(channel_id) }
     end
 
-    # Ingest a raw Socket Mode message event. Returns true when a cached
+    # Ingest a raw Socket Mode event. Returns true when a cached
     # history was updated.
     def ingest_event(event)
       return false unless event.is_a?(Hash)
-      return false unless event["type"] == "message"
-      return false if event["subtype"] && !MESSAGE_SUBTYPES.include?(event["subtype"])
 
-      channel_id = event["channel"]
-      ts = event["ts"].to_f
-      return false if channel_id.nil? || ts.zero?
-
-      normalized = normalize(event)
-      @mutex.synchronize do
-        list = @history[channel_id]
-        next false unless list
-        next false if list.any? { |m| m[:ts].to_f == ts }
-
-        index = list.find_index { |m| m[:ts].to_f > ts } || list.length
-        list.insert(index, normalized)
-        true
+      case event["type"]
+      when "message" then ingest_message(event)
+      when "reaction_added" then ingest_reaction(event, 1)
+      when "reaction_removed" then ingest_reaction(event, -1)
+      else false
       end
     end
 
@@ -131,7 +121,55 @@ module Slork
         author: author(msg),
         text: render_text(msg["text"].to_s),
         subtype: msg["subtype"],
+        reactions: reactions(msg),
       }
+    end
+
+    def reactions(msg)
+      (msg["reactions"] || []).to_h { |r| [r["name"], r["count"]] }
+    end
+
+    def ingest_message(event)
+      return false if event["subtype"] && !MESSAGE_SUBTYPES.include?(event["subtype"])
+
+      channel_id = event["channel"]
+      ts = event["ts"].to_f
+      return false if channel_id.nil? || ts.zero?
+
+      normalized = normalize(event)
+      @mutex.synchronize do
+        list = @history[channel_id]
+        next false unless list
+        next false if list.any? { |m| m[:ts].to_f == ts }
+
+        index = list.find_index { |m| m[:ts].to_f > ts } || list.length
+        list.insert(index, normalized)
+        true
+      end
+    end
+
+    def ingest_reaction(event, delta)
+      item = event["item"]
+      return false unless item.is_a?(Hash) && item["type"] == "message"
+
+      channel_id = item["channel"]
+      ts = item["ts"].to_f
+      name = event["reaction"]
+      return false if channel_id.nil? || ts.zero? || name.nil?
+
+      @mutex.synchronize do
+        list = @history[channel_id]
+        next false unless list
+
+        msg = list.find { |m| m[:ts].to_f == ts }
+        next false unless msg
+
+        updated = (msg[:reactions] || {}).dup
+        count = (updated[name] || 0) + delta
+        count > 0 ? updated[name] = count : updated.delete(name)
+        msg[:reactions] = updated
+        true
+      end
     end
 
     def author(msg)
