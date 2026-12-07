@@ -436,6 +436,7 @@ module Slork
       body_w = [width - head, 10].max
       indent = " " * head
       authored = "#{prefix}#{colorize(author, author_color(m[:user]))}: "
+      text = "#{text}#{reactions_suffix(m)}"
 
       lines = []
       first_line = true
@@ -449,6 +450,13 @@ module Slork
         end
       end
       lines.map { |l| fit(l, width) }
+    end
+
+    def reactions_suffix(m)
+      reactions = m[:reactions]
+      return "" if reactions.nil? || reactions.empty?
+
+      "  " + reactions.map { |name, count| ":#{name}: #{count}" }.join("  ")
     end
 
     def author_color(user_id)

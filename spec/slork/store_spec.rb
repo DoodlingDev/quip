@@ -1,0 +1,189 @@
+# frozen_string_literal: true
+
+require "slork/store"
+
+RSpec.describe Slork::Store do
+  let(:client) do
+    FakeSlack.new(
+      channels: [
+        channel(id: "C9", kind: "public", label: "zebra"),
+        channel(id: "C1", kind: "public", label: "apple"),
+        channel(id: "D2", kind: "dm", label: "Bob"),
+        channel(id: "G1", kind: "mpim", label: "team chat"),
+        channel(id: "C2", kind: "private", label: "secret-plans"),
+        { "id" => "C3", "is_archived" => true, "name" => "old-stuff" },
+      ],
+      users: [
+        user(id: "U1", name: "alice", display: "Alice"),
+        user(id: "U2", name: "bob"),
+      ],
+      history: {
+        "C1" => [
+          message(ts: "100.0", user: "U1", text: "first <@U2> see <https://example.com|example>"),
+          message(ts: "200.0", user: "U2", text: "second"),
+        ],
+      }
+    )
+  end
+  subject(:store) { described_class.new(client) }
+
+  describe "#load!" do
+    it "loads users and channels, skipping archived" do
+      store.load!
+      expect(store.users).to eq("U1" => "Alice", "U2" => "bob")
+      expect(store.channels.map(&:id)).to eq(%w[D2 G1 C2 C1 C9])
+    end
+
+    it "sorts dm, mpim, private, public — each alphabetical" do
+      store.load!
+      expect(store.channels.map { |c| [c.kind, c.label] }).to eq(
+        [["dm", "Bob"], ["mpim", "team chat"], ["private", "secret-plans"], ["public", "apple"], ["public", "zebra"]]
+      )
+    end
+
+    it "labels unnamed DMs with the counterpart user name" do
+      fake = FakeSlack.new(channels: [{ "id" => "D7", "is_archived" => false, "user" => "U1" }], users: [user(id: "U1", name: "alice", display: "Alice")])
+      expect(described_class.new(fake).tap(&:load!).channels.first.label).to eq("Alice")
+    end
+
+    it "falls back to the channel id when nothing else is available" do
+      client = FakeSlack.new(channels: [{ "id" => "D8", "is_archived" => false }], users: [])
+      expect(described_class.new(client).tap(&:load!).channels.first.label).to eq("D8")
+    end
+  end
+
+  describe "#filter" do
+    before { store.load! }
+
+    it "returns everything for a blank query" do
+      expect(store.filter("")).to eq(store.channels)
+      expect(store.filter("   ")).to eq(store.channels)
+    end
+
+    it "matches labels case-insensitively by substring" do
+      expect(store.filter("APPLE").map(&:id)).to eq(%w[C1])
+      expect(store.filter("e").map(&:id)).to include("C2", "C9")
+    end
+  end
+
+  describe "history cache" do
+    before { store.load! }
+
+    it "loads, normalizes (oldest first), and caches" do
+      msgs = store.history("C1")
+      expect(msgs.map { |m| m[:ts] }).to eq(%w[100.0 200.0])
+      expect(msgs.first[:author]).to eq("Alice")
+      expect(store.cached?("C1")).to be(true)
+      expect(client.history_calls.size).to eq(1)
+
+      store.history("C1")
+      expect(client.history_calls.size).to eq(1)
+    end
+
+    it "refresh reloads from the API" do
+      store.history("C1")
+      store.refresh("C1")
+      expect(client.history_calls.size).to eq(2)
+    end
+
+    it "uncache drops the entry" do
+      store.history("C1")
+      store.uncache("C1")
+      expect(store.cached?("C1")).to be(false)
+    end
+
+    it "resolves user mentions and link entities in text" do
+      msgs = store.history("C1")
+      expect(msgs.first[:text]).to eq("first @bob see example")
+    end
+
+    it "unescapes HTML entities" do
+      client.history_data["C1"] << message(ts: "300.0", user: "U1", text: "a &amp; b &lt;c&gt; &#39;d&#39;")
+      expect(store.history("C1").last[:text]).to eq("a & b <c> 'd'")
+    end
+  end
+
+  describe "#ingest_event" do
+    before { store.history("C1") }
+
+    def event(ts:, **extra)
+      { "type" => "message", "channel" => "C1", "ts" => ts, "user" => "U1", "text" => "x" }.merge(extra.transform_keys(&:to_s))
+    end
+
+    it "appends in-order messages" do
+      expect(store.ingest_event(event(ts: "300.0"))).to be(true)
+      expect(store.history("C1").map { |m| m[:ts] }).to eq(%w[100.0 200.0 300.0])
+    end
+
+    it "inserts out-of-order messages at the right position" do
+      store.ingest_event(event(ts: "150.0"))
+      expect(store.history("C1").map { |m| m[:ts] }).to eq(%w[100.0 150.0 200.0])
+    end
+
+    it "rejects duplicate timestamps" do
+      expect(store.ingest_event(event(ts: "100.0"))).to be(false)
+      expect(store.history("C1").size).to eq(2)
+    end
+
+    it "rejects events for uncached channels" do
+      expect(store.ingest_event(event(ts: "1.0").merge("channel" => "NOPE"))).to be(false)
+    end
+
+    it "ignores non-message events" do
+      expect(store.ingest_event("type" => "reaction_added", "channel" => "C1")).to be(false)
+      expect(store.ingest_event(nil)).to be(false)
+    end
+
+    it "skips edit/delete subtypes but keeps bot messages" do
+      expect(store.ingest_event(event(ts: "400.0", subtype: "message_changed"))).to be(false)
+      expect(store.ingest_event(event(ts: "400.0", subtype: "bot_message", "user" => nil))).to be(true)
+      expect(store.history("C1").last[:author]).to eq("slack")
+    end
+  end
+
+  describe "#ingest_event reactions" do
+    before do
+      store.load!
+      client.history_data["C1"] = [
+        message(ts: "100.0", user: "U1", text: "react to me", reactions: [{ "name" => "tada", "count" => 1 }]),
+        message(ts: "200.0", user: "U2", text: "no reactions"),
+      ]
+      store.history("C1")
+    end
+
+    def reaction_event(name, ts: "100.0", type: "reaction_added")
+      {
+        "type" => type,
+        "reaction" => name,
+        "user" => "U2",
+        "item" => { "type" => "message", "channel" => "C1", "ts" => ts },
+      }
+    end
+
+    it "normalizes reactions from history" do
+      expect(store.history("C1").first[:reactions]).to eq("tada" => 1)
+      expect(store.history("C1").last[:reactions]).to eq({})
+    end
+
+    it "increments existing and new reactions" do
+      expect(store.ingest_event(reaction_event("tada"))).to be(true)
+      expect(store.ingest_event(reaction_event("pirate-ralph"))).to be(true)
+      reactions = store.history("C1").first[:reactions]
+      expect(reactions).to eq("tada" => 2, "pirate-ralph" => 1)
+    end
+
+    it "decrements and removes at zero" do
+      store.ingest_event(reaction_event("tada", type: "reaction_removed"))
+      expect(store.history("C1").first[:reactions]).to eq({})
+    end
+
+    it "rejects reactions for unknown messages" do
+      expect(store.ingest_event(reaction_event("tada", ts: "999.0"))).to be(false)
+    end
+
+    it "rejects reactions on non-message items" do
+      event = reaction_event("tada").merge("item" => { "type" => "file", "channel" => "C1" })
+      expect(store.ingest_event(event)).to be(false)
+    end
+  end
+end
