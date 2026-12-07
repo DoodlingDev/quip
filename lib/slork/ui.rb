@@ -25,6 +25,7 @@ module Slork
     ANSI = /\e\[[0-9;]*m/
 
     PALETTE = [33, 36, 32, 35, 34, 31, 93, 96, 92, 95, 94, 91].freeze
+    CODE_STYLE = "33;100"
     GLYPHS = { "public" => "#", "private" => "#", "dm" => "@", "mpim" => "@" }.freeze
 
     attr_writer :realtime_state
@@ -920,7 +921,7 @@ module Slork
 
       prefix = "#{t.strftime("%H:%M")}  "
       author = m[:author].to_s
-      text = colorize_links(m[:text].to_s, m[:links])
+      text = render_message_text(m[:text].to_s, m[:links])
 
       if text.empty?
         line = "#{prefix}#{colorize(author, author_color(m[:user]))} #{colorize("[#{m[:subtype] || "message"}]", DIM)}"
@@ -970,6 +971,17 @@ module Slork
         out = +"" << out[0...idx] << colorize(label, 34) << out[(idx + label.length)..].to_s
       end
       out
+    end
+
+    def render_message_text(text, links)
+      pattern = /(#{Regexp.escape(Store::CODE_START)}[\s\S]*?#{Regexp.escape(Store::CODE_END)})/
+      text.split(pattern, -1).each_with_index.map do |part, i|
+        if i.odd?
+          part[1...-1].split("\n", -1).map { |line| colorize(line, CODE_STYLE) }.join("\n")
+        else
+          colorize_links(part, links)
+        end
+      end.join
     end
 
     def thread_suffix(m)

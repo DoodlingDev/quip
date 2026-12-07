@@ -605,4 +605,37 @@ RSpec.describe Slork::UI do
       end
     end
   end
+
+  describe "code formatting" do
+    let(:cs) { Slork::Store::CODE_START }
+    let(:ce) { Slork::Store::CODE_END }
+
+    it "styles code spans yellow on grey and strips the markers" do
+      out = ui.send(:render_message_text, "run #{cs}npm install#{ce} now", [])
+      expect(out).to eq("run \e[33;100mnpm install\e[0m now")
+    end
+
+    it "does not colorize links inside code spans" do
+      out = ui.send(:render_message_text, "#{cs}https://x.co#{ce} and https://y.co", [])
+      expect(out).not_to include("\e[34mhttps://x.co")
+      expect(out).to include("\e[34mhttps://y.co\e[0m")
+    end
+
+    it "does not colorize labeled link labels that only appear inside code" do
+      links = [{ url: "https://x.co", label: "secret" }]
+      out = ui.send(:render_message_text, "plain #{cs}secret#{ce}", links)
+      expect(out).not_to include("\e[34m")
+    end
+
+    it "styles each line of a multiline code block" do
+      out = ui.send(:render_message_text, "a\n#{cs}one\ntwo#{ce}\nb", [])
+      expect(out).to eq("a\n\e[33;100mone\e[0m\n\e[33;100mtwo\e[0m\nb")
+    end
+
+    it "renders code-styled messages within message lines" do
+      msgs = [{ ts: "1.0", user: "U1", author: "Alice", subtype: nil, text: "#{cs}git status#{ce}" }]
+      lines, = ui.send(:wrap_messages, msgs, 60, gutter: false)
+      expect(lines.join).to include("\e[33;100mgit status\e[0m")
+    end
+  end
 end

@@ -321,4 +321,55 @@ RSpec.describe Slork::Store do
       expect(described_class.clean_url("https://x.co/a)")).to eq("https://x.co/a")
     end
   end
+
+  describe "code formatting" do
+    let(:cs) { described_class::CODE_START }
+    let(:ce) { described_class::CODE_END }
+
+    def rendered(text)
+      fake = FakeSlack.new(
+        channels: [channel(id: "C1", kind: "public", label: "general")],
+        users: [user(id: "U1", name: "alice", display: "Alice")],
+        history: { "C1" => [message(ts: "1.0", text: text)] }
+      )
+      described_class.new(fake).tap(&:load!).history("C1").first[:text]
+    end
+
+    def links_for(text)
+      fake = FakeSlack.new(
+        channels: [channel(id: "C1", kind: "public", label: "general")],
+        history: { "C1" => [message(ts: "1.0", text: text)] }
+      )
+      described_class.new(fake).tap(&:load!).history("C1").first[:links]
+    end
+
+    it "leaves inline code content verbatim while transforming the rest" do
+      out = rendered("run `<@U1> & https://x.co|y` ok <@U1> &amp; fine")
+      expect(out).to eq("run #{cs}<@U1> & https://x.co|y#{ce} ok @Alice & fine")
+    end
+
+    it "marks fenced code blocks and trims their surrounding newlines" do
+      out = rendered("before\n```\nlet x = 1 < 2 &amp; 3\n```\nafter")
+      expect(out).to eq("before\n#{cs}let x = 1 < 2 &amp; 3#{ce}\nafter")
+    end
+
+    it "supports several inline spans in one message" do
+      out = rendered("a `one` b `two` c")
+      expect(out).to eq("a #{cs}one#{ce} b #{cs}two#{ce} c")
+    end
+
+    it "leaves unmatched backticks literal" do
+      expect(rendered("a ` b")).to eq("a ` b")
+      expect(rendered("unclosed ``` block")).to eq("unclosed ``` block")
+    end
+
+    it "does not extract links from inside code" do
+      expect(links_for("`https://in-code.co` and <https://out.co|out>")).to eq(
+        [{ url: "https://out.co", label: "out" }]
+      )
+      expect(links_for("```\nhttps://block.co\n```\nsee https://plain.co")).to eq(
+        [{ url: "https://plain.co", label: "https://plain.co" }]
+      )
+    end
+  end
 end
