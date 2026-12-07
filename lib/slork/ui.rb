@@ -167,6 +167,7 @@ module Slork
         break if seq.match?(/[A-Za-z~]/)
       end
 
+      seq = seq.sub(/\A\[/, "")
       case seq
       when "A" then :up
       when "B" then :down
