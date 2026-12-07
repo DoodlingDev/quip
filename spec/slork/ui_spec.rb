@@ -18,6 +18,12 @@ RSpec.describe Slork::UI do
       expect(ui.send(:title_line)).to include("aji @ thoughtbot")
     end
 
+    it "emits well-formed escape sequences" do
+      title = ui.send(:title_line)
+      expect(title).to start_with("\e[1mslork v")
+      expect(title).not_to include("\e[\e[")
+    end
+
     it "shows a live indicator when connected" do
       ui.realtime_state = :connected
       expect(ui.send(:title_line)).to include("live")
@@ -349,7 +355,9 @@ RSpec.describe Slork::UI do
       allow(store).to receive(:unread?).and_return(true)
       line = build(config: config).send(:channel_entry, general, false)
       expect(line).to include("●")
-      expect(line).to include("\e[1m")
+      expect(line).to start_with("\e[32m●\e[0m ")
+      expect(line).to include("\e[1mgeneral\e[0m")
+      expect(line).not_to include("\e[\e[")
     end
 
     it "pins the selected channel through the prompt and persists" do
