@@ -5,6 +5,7 @@ module Slork
     Channel = Struct.new(:id, :kind, :label, keyword_init: true)
 
     KIND_ORDER = { "dm" => 0, "mpim" => 1, "private" => 2, "public" => 3, "other" => 9 }.freeze
+    MESSAGE_SUBTYPES = %w[bot_message me_message thread_broadcast].freeze
 
     def initialize(client)
       @client = client
@@ -65,6 +66,29 @@ module Slork
 
     def uncache(channel_id)
       @mutex.synchronize { @history.delete(channel_id) }
+    end
+
+    # Ingest a raw Socket Mode message event. Returns true when a cached
+    # history was updated.
+    def ingest_event(event)
+      return false unless event.is_a?(Hash)
+      return false unless event["type"] == "message"
+      return false if event["subtype"] && !MESSAGE_SUBTYPES.include?(event["subtype"])
+
+      channel_id = event["channel"]
+      ts = event["ts"].to_f
+      return false if channel_id.nil? || ts.zero?
+
+      normalized = normalize(event)
+      @mutex.synchronize do
+        list = @history[channel_id]
+        next false unless list
+        next false if list.any? { |m| m[:ts].to_f == ts }
+
+        index = list.find_index { |m| m[:ts].to_f > ts } || list.length
+        list.insert(index, normalized)
+        true
+      end
     end
 
     private

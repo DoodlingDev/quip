@@ -4,6 +4,7 @@ require "dotenv"
 require "cli/ui"
 require_relative "slack_client"
 require_relative "store"
+require_relative "realtime"
 require_relative "ui"
 require_relative "version"
 
@@ -79,6 +80,7 @@ module Slork
       ::CLI::UI::StdoutRouter.enable
 
       ui = nil
+      store = nil
       ::CLI::UI::SpinGroup.new do |group|
         group.add("connecting to Slack") do
           me = client.whoami
@@ -88,7 +90,30 @@ module Slork
         end
       end
 
+      realtime = start_realtime(ui, store)
       ui.run
+    ensure
+      realtime&.stop
+    end
+
+    def start_realtime(ui, store)
+      token = ENV["SLACK_APP_TOKEN"].to_s
+      return nil if token.empty? || token.start_with?("xapp-your")
+
+      Realtime.new(
+        client: SlackClient.new(token: token),
+        on_event: ->(event) do
+          store.ingest_event(event)
+          ui.mark_dirty
+        end,
+        on_state: ->(state) do
+          ui.realtime_state = state
+          ui.mark_dirty
+        end
+      ).tap(&:start)
+    rescue StandardError => e
+      warn "realtime disabled: #{e.message}"
+      nil
     end
 
     def help

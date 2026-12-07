@@ -10,3 +10,4 @@ gem "slack-ruby-client"
 group :development, :test do
   gem "rspec"
 end
+gem "em-websocket", "~> 0.5.3"

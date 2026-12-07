@@ -26,6 +26,10 @@ module Slork
       api(:auth_test)
     end
 
+    def connection_url
+      api(:apps_connections_open)["url"]
+    end
+
     def channels
       paginate(:conversations_list, key: "channels", types: CONVERSATION_TYPES, limit: 1000)
     end
