@@ -468,4 +468,141 @@ RSpec.describe Slork::UI do
       expect(store).to have_received(:mark_unread).with("C2", 1.0)
     end
   end
+
+  describe "links" do
+    let(:channel) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:msgs) do
+      [
+        {
+          ts: "1.0", user: "U1", author: "Alice", subtype: nil, text: "see our docs",
+          links: [
+            { url: "https://example.com/docs", label: "our docs" },
+            { url: "https://x.co", label: "https://x.co" },
+          ]
+        },
+        { ts: "2.0", user: "U2", author: "Bob", subtype: nil, text: "plain" },
+      ]
+    end
+    let(:store) do
+      inst = instance_double(Slork::Store, channels: [channel], cached?: true, history: msgs)
+      allow(inst).to receive(:filter).and_return([channel])
+      inst
+    end
+
+    def focus_message(index)
+      ui.instance_variable_set(:@visible, [channel])
+      ui.instance_variable_set(:@focus, :messages)
+      ui.instance_variable_set(:@msg_cursor, index)
+    end
+
+    def open_picker
+      focus_message(0)
+      ui.send(:open_links)
+    end
+
+    describe "#colorize_links" do
+      it "colors bare urls blue" do
+        out = ui.send(:colorize_links, "go https://x.co/a now", [])
+        expect(out).to include("\e[34mhttps://x.co/a\e[0m")
+      end
+
+      it "colors labeled link labels blue" do
+        links = [{ url: "https://example.com/docs", label: "our docs" }]
+        expect(ui.send(:colorize_links, "see our docs", links)).to include("\e[34mour docs\e[0m")
+      end
+
+      it "leaves plain text untouched" do
+        expect(ui.send(:colorize_links, "hello", [])).to eq("hello")
+      end
+    end
+
+    it "renders links blue inside messages" do
+      focus_message(0)
+      lines, = ui.send(:wrap_messages, msgs, 60, gutter: false)
+      expect(lines.join).to include("\e[34m")
+    end
+
+    describe "#open_links" do
+      it "opens the only link directly for single-link messages" do
+        single = [{ ts: "9.0", user: "U1", author: "Alice", subtype: nil, text: "one", links: [{ url: "https://one.co", label: "https://one.co" }] }]
+        allow(store).to receive(:history).and_return(single)
+        allow(ui).to receive(:open_link)
+        focus_message(0)
+        ui.send(:open_links)
+        expect(ui).to have_received(:open_link).with("https://one.co")
+        expect(ui.instance_variable_get(:@mode)).to eq(:list)
+      end
+
+      it "enters picker mode for messages with several links" do
+        open_picker
+        expect(ui.instance_variable_get(:@mode)).to eq(:link)
+        expect(ui.instance_variable_get(:@link_cursor)).to eq(0)
+      end
+
+      it "reports when the focused message has no links" do
+        focus_message(1)
+        ui.send(:open_links)
+        expect(ui.instance_variable_get(:@mode)).to eq(:list)
+        expect(ui.instance_variable_get(:@status)).to eq(["no links in this message", false])
+      end
+
+      it "does nothing when focus is on the sidebar" do
+        ui.instance_variable_set(:@visible, [channel])
+        ui.send(:open_links)
+        expect(ui.instance_variable_get(:@mode)).to eq(:list)
+      end
+    end
+
+    describe "link picker mode" do
+      it "renders labels and urls with the selection highlighted" do
+        open_picker
+        out = ui.send(:link_picker_lines, 10, 80).join("\n")
+        expect(out).to include("our docs", "\e[2mhttps://example.com/docs\e[0m", "https://x.co")
+        expect(ui.send(:link_picker_lines, 10, 80).first(3).last).to include("\e[7;1m")
+      end
+
+      it "moves the selection with j and k, clamping at the ends" do
+        open_picker
+        ui.send(:handle, :down)
+        expect(ui.instance_variable_get(:@link_cursor)).to eq(1)
+        ui.send(:handle, :down)
+        expect(ui.instance_variable_get(:@link_cursor)).to eq(1)
+        ui.send(:handle, :up)
+        ui.send(:handle, :up)
+        expect(ui.instance_variable_get(:@link_cursor)).to eq(0)
+      end
+
+      it "opens the selected link and returns to the list" do
+        allow(ui).to receive(:open_link)
+        open_picker
+        ui.send(:handle, :down)
+        ui.send(:handle, :enter)
+        expect(ui).to have_received(:open_link).with("https://x.co")
+        expect(ui.instance_variable_get(:@mode)).to eq(:list)
+      end
+
+      it "cancels back to the list with Esc" do
+        open_picker
+        ui.send(:handle, :esc)
+        expect(ui.instance_variable_get(:@mode)).to eq(:list)
+      end
+    end
+
+    describe "#open_link" do
+      it "spawns the browser command detached and reports status" do
+        allow(Process).to receive(:spawn).and_return(4321)
+        allow(Process).to receive(:detach)
+        ui.send(:open_link, "https://x.co")
+        expect(Process).to have_received(:spawn).with(
+          "open", "https://x.co", in: "/dev/null", out: "/dev/null", err: "/dev/null"
+        )
+        expect(Process).to have_received(:detach).with(4321)
+        expect(ui.instance_variable_get(:@status)).to eq(["opening https://x.co", false])
+      end
+
+      it "maps non-macos platforms to xdg-open" do
+        expect(ui.send(:browser_command, "https://x.co", "x86_64-linux")).to eq(["xdg-open", "https://x.co"])
+      end
+    end
+  end
 end
