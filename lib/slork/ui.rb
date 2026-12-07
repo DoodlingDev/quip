@@ -29,18 +29,25 @@ module Slork
 
     attr_writer :realtime_state
 
-    def initialize(client:, store:, me: nil)
+    def initialize(client:, store:, me: nil, config: nil, state: nil)
       @client = client
       @store = store
       @me = me
+      @config = config
+      @state = state
       @realtime_state = nil
-      @visible = store.channels
+      @sidebar_mode = config && !config.pinned_ids.empty? ? :pinned : :all
+      @visible = refresh_sidebar_list("")
       @selected = 0
+      @selected_id = nil
       @list_offset = 0
       @filter = ""
       @mode = :list
       @compose = ""
       @compose_in_thread = false
+      @prompt_action = nil
+      @prompt_channel = nil
+      @prompt_input = ""
       @scroll = 0
       @status = nil
       @running = true
@@ -52,10 +59,14 @@ module Slork
       @fetching = true
       @throttle_until = 0.0
       @fetch_thread = nil
+      @seen_scanned = false
+      @scan_targets = nil
+      @scan_set = {}
     end
 
     def run
       start_fetcher
+      sync_read_state
       $stdin.raw do
         $stdout.write("\e[?1049h\e[?25l\e[2J")
         begin
@@ -84,11 +95,33 @@ module Slork
       rescue ThreadError
         nil
       end
+      begin
+        @state&.save
+      rescue StandardError
+        nil
+      end
       $stdout.write("\e[?1049l\e[?25h")
       $stdout.flush
     end
 
     def mark_dirty
+      @dirty = true
+    end
+
+    def handle_realtime_event(event)
+      @store.ingest_event(event)
+      if event.is_a?(Hash) && event["type"] == "message"
+        id = event["channel"]
+        ts = event["ts"].to_f
+        if id && ts.positive? && @config&.pinned?(id)
+          if current_channel&.id == id
+            @state&.mark(id, event["ts"]) if @store.cached?(id)
+          else
+            @store.mark_unread(id, ts)
+            refresh_sidebar_preserving_selection
+          end
+        end
+      end
       @dirty = true
     end
 
@@ -152,6 +185,7 @@ module Slork
       when :filter then filter_key(key)
       when :compose then compose_key(key)
       when :thread then thread_key(key)
+      when :prompt then prompt_key(key)
       end
     end
 
@@ -171,6 +205,20 @@ module Slork
       when "r" then reload_channel
       when "q", "\x04" then @running = false
       when :esc then unfocus_messages
+      when "A" then toggle_sidebar_mode
+      when "a" then @sidebar_mode == :all ? start_prompt(:pin) : toggle_sidebar_mode
+      when "x" then unpin_selected
+      when "g" then start_prompt(:regroup)
+      end
+    end
+
+    def prompt_key(key)
+      case key
+      when :enter then confirm_prompt
+      when :esc then @mode = :list
+      when :backspace then @prompt_input = @prompt_input[0..-2].to_s
+      else
+        @prompt_input += key if printable?(key)
       end
     end
 
@@ -219,7 +267,9 @@ module Slork
       return if @visible.empty?
 
       @selected = (@selected + delta).clamp(0, @visible.length - 1)
+      @selected_id = @visible[@selected]&.id
       @scroll = 0
+      sync_read_state
     end
 
     def move_focus(delta)
@@ -299,9 +349,112 @@ module Slork
 
     def apply_filter
       unfocus_messages
-      @visible = @store.filter(@filter)
+      @visible = refresh_sidebar_list(@filter)
       @selected = 0
+      @selected_id = @visible.first&.id
       @list_offset = 0
+    end
+
+    def refresh_sidebar_list(query)
+      if @sidebar_mode == :pinned && @config
+        q = query.to_s.strip.downcase
+        pinned_sections.flat_map do |section|
+          channels = q.empty? ? section[:channels] : section[:channels].select { |c| c.label.downcase.include?(q) }
+          sort_unread_first(channels)
+        end
+      else
+        @store.filter(query)
+      end
+    end
+
+    def refresh_sidebar_preserving_selection
+      id = current_channel&.id
+      @visible = refresh_sidebar_list(@filter)
+      idx = id && @visible.index { |c| c.id == id }
+      @selected = idx || 0
+      @selected_id = @visible[@selected]&.id
+    end
+
+    def pinned_sections
+      return [] if @config.nil?
+
+      by_id = @store.channel_by_id
+      sections = []
+      ungrouped = @config.ungrouped.filter_map { |entry| @config.resolve(entry, by_id) }
+      sections << { name: nil, channels: ungrouped } unless ungrouped.empty?
+      @config.groups.each do |group|
+        channels = group["channels"].filter_map { |entry| @config.resolve(entry, by_id) }
+        sections << { name: group["name"], channels: channels }
+      end
+      sections
+    end
+
+    def toggle_sidebar_mode
+      @sidebar_mode = @sidebar_mode == :pinned ? :all : :pinned
+      apply_filter
+    end
+
+    def start_prompt(action)
+      ch = current_channel
+      if action == :regroup
+        return if ch.nil? || @config.nil? || !@config.pinned?(ch.id)
+
+        @prompt_input = @config.group_name_for(ch.id).to_s
+      end
+      @prompt_action = action
+      @prompt_channel = ch
+      @prompt_input = "" if action == :pin
+      @mode = :prompt
+    end
+
+    def confirm_prompt
+      ch = @prompt_channel
+      name = @prompt_input.strip
+      @mode = :list
+      case @prompt_action
+      when :pin
+        return if ch.nil? || @config.nil?
+
+        @config.pin(ch.id, name.empty? ? nil : name)
+        @sidebar_mode = :pinned
+        @status = [name.empty? ? "pinned #{ch.label}" : "pinned #{ch.label} to #{name}", false]
+      when :regroup
+        return if ch.nil? || @config.nil?
+
+        @config.regroup(ch.id, name.empty? ? nil : name)
+        @status = [name.empty? ? "removed #{ch.label} from its group" : "moved #{ch.label} to #{name}", false]
+      end
+      @config.save
+      apply_filter
+    rescue StandardError => e
+      @status = ["config failed: #{e.message}", true]
+    end
+
+    def unpin_selected
+      ch = current_channel
+      return if ch.nil? || @config.nil? || !@config.pinned?(ch.id)
+
+      @config.unpin(ch.id)
+      @config.save
+      @status = ["unpinned #{ch.label}", false]
+      apply_filter
+    end
+
+    def sync_read_state
+      ch = current_channel
+      return if ch.nil? || @config.nil? || !@config.pinned?(ch.id)
+
+      was_unread = @store.unread?(ch.id)
+      @store.mark_read(ch.id)
+      changed = false
+      if @store.cached?(ch.id)
+        latest = @store.latest_ts(ch.id)
+        changed = @state.mark(ch.id, latest.to_s) if latest && @state
+      end
+      @state.save if (was_unread || changed) && @state
+      refresh_sidebar_preserving_selection if was_unread
+    rescue StandardError
+      nil
     end
 
     def reload_channel
@@ -365,7 +518,14 @@ module Slork
     end
 
     def current_channel
-      @visible[@selected]
+      ch = @visible[@selected]
+      return ch if ch.nil? || @selected_id.nil? || ch.id == @selected_id
+
+      idx = @visible.index { |c| c.id == @selected_id }
+      return ch if idx.nil?
+
+      @selected = idx
+      @visible[idx]
     end
 
     def start_fetcher
@@ -377,6 +537,21 @@ module Slork
             next
           end
 
+          if !@seen_scanned && (id = next_scan_target)
+            begin
+              scan_channel(id)
+              sleep FETCH_THROTTLE
+            rescue SlackClient::RateLimitError
+              @throttle_until = Process.clock_gettime(Process::CLOCK_MONOTONIC) + RETRY_BACKOFF
+            rescue StandardError
+              nil
+            end
+            @scan_set[id] = true
+            @dirty = true
+            next
+          end
+          @seen_scanned = true
+
           id = next_fetch_target
           if id.nil?
             sleep FETCH_IDLE_SLEEP
@@ -385,6 +560,7 @@ module Slork
 
           begin
             @store.history(id)
+            sync_seen_if_selected(id)
             sleep FETCH_THROTTLE
           rescue SlackClient::RateLimitError
             @throttle_until = Process.clock_gettime(Process::CLOCK_MONOTONIC) + RETRY_BACKOFF
@@ -395,6 +571,30 @@ module Slork
         end
       end
       @fetch_thread = thr
+    end
+
+    def next_scan_target
+      return nil if @config.nil?
+
+      @scan_targets ||= pinned_sections.flat_map { |s| s[:channels] }.map(&:id)
+      @scan_targets.find { |id| !@scan_set.key?(id) }
+    end
+
+    def scan_channel(id)
+      latest = @store.cached?(id) ? @store.latest_ts(id) : @store.peek_latest_ts(id)
+      return if latest.nil?
+
+      seen = @state&.seen(id)
+      if seen.nil?
+        @state&.mark(id, latest.to_s)
+      elsif latest > seen.to_f
+        @store.mark_unread(id, latest)
+        refresh_sidebar_preserving_selection
+      end
+    end
+
+    def sync_seen_if_selected(id)
+      sync_read_state if current_channel&.id == id
     end
 
     def next_fetch_target
@@ -469,32 +669,90 @@ module Slork
 
     def sidebar_lines(height)
       lines = [sidebar_header]
-      window = windowed(@visible, [height - 1, 0].max)
-      window.each_with_index do |ch, idx|
-        lines << channel_entry(ch, @list_offset + idx == @selected)
+      entries = sidebar_entries
+      if entries.empty?
+        if @sidebar_mode == :pinned && @filter.empty?
+          lines << colorize("no pinned channels", DIM)
+          lines << colorize("A browse · a pin", DIM)
+        elsif !@filter.empty?
+          lines << colorize("no matches", DIM)
+        end
+        return lines
+      end
+
+      selected_id = current_channel&.id
+      sel = entries.index { |e| e[:kind] == :channel && e[:channel]&.id == selected_id } || 0
+      window = windowed_entries(entries, [height - 1, 0].max, sel)
+      window.each do |entry|
+        lines <<
+          if entry[:kind] == :header
+            group_entry(entry[:name])
+          else
+            channel_entry(entry[:channel], entry[:channel]&.id == selected_id)
+          end
       end
       lines
     end
 
-    def windowed(entries, count)
+    def sidebar_entries
+      return @visible.map { |ch| { kind: :channel, channel: ch } } if @sidebar_mode == :all || @config.nil?
+
+      entries = []
+      pinned_sections.each do |section|
+        ids = section[:channels].map(&:id)
+        members = @visible.select { |ch| ids.include?(ch.id) }
+        next if members.empty? && !@filter.empty?
+
+        entries << { kind: :header, name: section[:name] } if section[:name]
+        members.each { |ch| entries << { kind: :channel, channel: ch } }
+      end
+      entries
+    end
+
+    def sort_unread_first(channels)
+      channels.each_with_index.sort_by do |ch, i|
+        if @store.unread?(ch.id)
+          [0, -(@store.unread_since(ch.id) || 0), i]
+        else
+          [1, 0, i]
+        end
+      end.map(&:first)
+    end
+
+    def windowed_entries(entries, count, sel)
       return [] if count.zero? || entries.empty?
 
-      @list_offset = @selected - count + 1 if @selected >= @list_offset + count
-      @list_offset = @selected if @selected < @list_offset
+      @list_offset = sel - count + 1 if sel >= @list_offset + count
+      @list_offset = sel if sel < @list_offset
       @list_offset = 0 if @list_offset < 0
       entries[@list_offset, count] || []
     end
 
     def sidebar_header
-      if @filter.empty?
-        colorize("channels (#{@visible.size})", DIM)
-      else
+      if !@filter.empty?
         colorize("filter: #{@filter}", 33)
+      elsif @sidebar_mode == :pinned
+        colorize("pinned (#{@visible.size})", DIM)
+      else
+        colorize("channels (#{@visible.size})", DIM)
       end
     end
 
+    def group_entry(name)
+      text = "── #{name} "
+      fill = "─" * [SIDEBAR_WIDTH - visible_width(text), 0].max
+      colorize("#{text}#{fill}", DIM)
+    end
+
     def channel_entry(ch, selected)
-      text = "#{GLYPHS.fetch(ch.kind, "•")} #{ch.label}"
+      return fit("", SIDEBAR_WIDTH) if ch.nil?
+
+      glyph = GLYPHS.fetch(ch.kind, "•")
+      if @store.unread?(ch.id)
+        text = "#{colorize("●", 32)} #{glyph} #{colorize(ch.label, BOLD)}"
+      else
+        text = "#{glyph} #{ch.label}"
+      end
       if selected
         colorize(fit(text, SIDEBAR_WIDTH), "7;1")
       else
@@ -636,11 +894,21 @@ module Slork
       case @mode
       when :compose then "> #{@compose}"
       when :filter then "/ #{@filter}"
+      when :prompt then "#{prompt_label}: #{@prompt_input}"
       when :thread then colorize("PgUp/PgDn scroll · i reply in thread · q/Esc back", DIM)
       else
-        prefix = @focus == :messages ? "j/k message · t open thread · Tab/Esc sidebar · " : ""
-        colorize(prefix + HINTS, DIM)
+        if @focus == :messages
+          colorize("j/k message · t open thread · Tab/Esc sidebar · " + HINTS, DIM)
+        elsif @sidebar_mode == :pinned
+          colorize("j/k select · A browse all · a pin · x unpin · g group · i compose · / filter · q quit", DIM)
+        else
+          colorize("j/k select · A pinned only · a pin selected · i compose · / filter · q quit", DIM)
+        end
       end
+    end
+
+    def prompt_label
+      @prompt_action == :pin ? "pin to group (empty = none)" : "move to group (empty = ungroup)"
     end
 
     def status_line
@@ -661,6 +929,7 @@ module Slork
       case @mode
       when :compose then 2 + visible_width(@compose)
       when :filter then 2 + visible_width(@filter)
+      when :prompt then visible_width(prompt_label) + 2 + visible_width(@prompt_input)
       else 0
       end
     end

@@ -11,12 +11,14 @@ module Slork
       @client = client
       @users = {}
       @channels = []
+      @channel_by_id = {}
       @history = {}
       @threads = {}
+      @unread = {}
       @mutex = Mutex.new
     end
 
-    attr_reader :users, :channels
+    attr_reader :users, :channels, :channel_by_id
 
     def load!
       load_users
@@ -38,6 +40,8 @@ module Slork
 
         build_channel(convo)
       end.sort_by { |c| [KIND_ORDER.fetch(c.kind, 9), c.label.downcase] }
+      @channel_by_id = @channels.to_h { |c| [c.id, c] }
+      @channels
     end
 
     def filter(query)
@@ -67,6 +71,36 @@ module Slork
 
     def uncache(channel_id)
       @mutex.synchronize { @history.delete(channel_id) }
+    end
+
+    def latest_ts(channel_id)
+      list = @mutex.synchronize { @history[channel_id] }
+      msg = list&.last
+      msg && msg[:ts].to_f
+    end
+
+    def peek_latest_ts(channel_id)
+      msg = @client.history(channel: channel_id, limit: 1).first
+      msg && msg["ts"].to_f
+    end
+
+    def mark_unread(channel_id, ts)
+      @mutex.synchronize do
+        current = @unread[channel_id]
+        @unread[channel_id] = ts if current.nil? || ts > current
+      end
+    end
+
+    def mark_read(channel_id)
+      @mutex.synchronize { @unread.delete(channel_id) }
+    end
+
+    def unread?(channel_id)
+      @mutex.synchronize { @unread.key?(channel_id) }
+    end
+
+    def unread_since(channel_id)
+      @mutex.synchronize { @unread[channel_id] }
     end
 
     # A thread's messages (parent + replies), oldest first.

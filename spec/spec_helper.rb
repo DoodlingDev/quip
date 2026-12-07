@@ -26,9 +26,10 @@ class FakeSlack
     @channels
   end
 
-  def history(channel:)
+  def history(channel:, limit: nil)
     @history_calls << channel
-    (@history_data[channel] || []).map { |m| m.merge("ok" => true) }.reverse
+    list = (@history_data[channel] || []).map { |m| m.merge("ok" => true) }.reverse
+    limit ? list.first(limit) : list
   end
 
   def replies(channel:, ts:, limit: 1000)

@@ -187,6 +187,37 @@ RSpec.describe Slork::Store do
     end
   end
 
+  describe "sidebar support" do
+    before { store.load! }
+
+    it "indexes channels by id" do
+      expect(store.channel_by_id["C1"].label).to eq("apple")
+      expect(store.channel_by_id.keys).to include("D2", "C2")
+    end
+
+    it "peeks the latest ts without caching" do
+      expect(store.peek_latest_ts("C1")).to eq(200.0)
+      expect(store.cached?("C1")).to be(false)
+    end
+
+    it "tracks unread state per channel" do
+      expect(store.unread?("C1")).to be(false)
+      store.mark_unread("C1", 5.0)
+      store.mark_unread("C1", 3.0)
+      expect(store.unread?("C1")).to be(true)
+      expect(store.unread_since("C1")).to eq(5.0)
+      store.mark_read("C1")
+      expect(store.unread?("C1")).to be(false)
+      expect(store.unread_since("C1")).to be_nil
+    end
+
+    it "reports the latest cached ts" do
+      expect(store.latest_ts("C1")).to be_nil
+      store.history("C1")
+      expect(store.latest_ts("C1")).to eq(200.0)
+    end
+  end
+
   describe "threads" do
     before do
       store.load!
