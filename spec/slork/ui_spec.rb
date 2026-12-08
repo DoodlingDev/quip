@@ -72,15 +72,28 @@ RSpec.describe Slork::UI do
       expect(out.first).to include("[file_comment]")
     end
 
-    it "appends reaction names and counts" do
+    it "puts reactions on their own line below the message" do
       out = lines_for(text: "yo", reactions: { "tada" => 2, "pirate-ralph" => 1 })
-      expect(out.join).to include(
+      expect(out.size).to eq(2)
+      expect(out.first).to include("yo")
+      expect(out.first).not_to include("tada")
+      expect(out.last).to include(
         "\e[#{ui.send(:emoji_color, "tada")}m:tada:\e[0m 2",
         "\e[#{ui.send(:emoji_color, "pirate-ralph")}m:pirate-ralph:\e[0m 1"
       )
     end
 
-    it "adds no suffix without reactions" do
+    it "aligns the reaction line under the author name, not the message body" do
+      out = lines_for(text: "yo", reactions: { "joy" => 1 })
+      author_column = "#{t.strftime("%H:%M")}  ".length
+      body_column = author_column + "Alice".length + 2
+      leading = out.last[/\A */].length
+      expect(leading).to eq(author_column)
+      expect(leading).not_to eq(body_column)
+      expect(out.last).not_to include("Alice")
+    end
+
+    it "adds no extra line without reactions" do
       expect(lines_for(text: "yo", reactions: {})).to eq(lines_for(text: "yo"))
     end
   end
