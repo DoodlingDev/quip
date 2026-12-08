@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module Slork
+module Quip
   class Store
     Channel = Struct.new(:id, :kind, :label, keyword_init: true)
 

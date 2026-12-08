@@ -5,7 +5,7 @@ require "eventmachine"
 require "em-websocket"
 require "faye/websocket"
 
-module Slork
+module Quip
   # Socket Mode listener: keeps a WebSocket open (via an app-level token) and
   # delivers parsed event hashes to the on_event callback. Runs EventMachine
   # on a dedicated supervisor thread; reconnects with exponential backoff.

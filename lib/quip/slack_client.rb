@@ -4,7 +4,7 @@ require "slack-ruby-client"
 
 Hashie.logger = Logger.new(IO::NULL)
 
-module Slork
+module Quip
   class SlackClient
     class Error < StandardError; end
     class RateLimitError < Error; end

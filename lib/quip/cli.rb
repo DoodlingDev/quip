@@ -11,7 +11,7 @@ require_relative "version"
 
 Dotenv.load(File.expand_path("../../.env", __dir__))
 
-module Slork
+module Quip
   class CLI
     def run(argv = ARGV)
       command, *args = argv
@@ -20,7 +20,7 @@ module Slork
       when "spike" then spike
       when "history" then history(args)
       when "send" then post_message(args)
-      when "version", "--version", "-v" then puts "slork #{Slork::VERSION}"
+      when "version", "--version", "-v" then puts "quip #{Quip::VERSION}"
       when "help", "--help", "-h" then help
       else
         warn "unknown command: #{command}"
@@ -51,7 +51,7 @@ module Slork
 
     def history(args)
       channel, = args
-      abort "usage: slork history <channel-id>" if channel.nil?
+      abort "usage: quip history <channel-id>" if channel.nil?
 
       users = user_names
       messages = client.history(channel: channel).reverse
@@ -71,7 +71,7 @@ module Slork
 
     def post_message(args)
       channel, text = args
-      abort "usage: slork send <channel-id-or-name> <message>" if channel.nil? || text.nil?
+      abort "usage: quip send <channel-id-or-name> <message>" if channel.nil? || text.nil?
 
       body = client.post(channel: channel, text: text)
       puts "posted to #{body["channel"]} (ts #{body["ts"]})"
@@ -118,15 +118,15 @@ module Slork
 
     def help
       puts <<~USAGE
-        slork — Slack in your terminal, as you
+        quip — Slack in your terminal, as you
 
         usage:
-          slork                       open the TUI
-          slork tui                   open the TUI
-          slork spike                 show who you are and list conversations
-          slork history <channel>     dump recent messages of a channel
-          slork send <channel> <msg>  post a message as you
-          slork version               show version
+          quip                       open the TUI
+          quip tui                   open the TUI
+          quip spike                 show who you are and list conversations
+          quip history <channel>     dump recent messages of a channel
+          quip send <channel> <msg>  post a message as you
+          quip version               show version
       USAGE
     end
 

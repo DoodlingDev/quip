@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
-require "slork/config"
-require "slork/store"
+require "quip/config"
+require "quip/store"
 require "tmpdir"
 
-RSpec.describe Slork::Config do
+RSpec.describe Quip::Config do
   def channel(id:, label:)
-    Slork::Store::Channel.new(id: id, kind: "public", label: label)
+    Quip::Store::Channel.new(id: id, kind: "public", label: label)
   end
 
   let(:by_id) do
@@ -102,7 +102,7 @@ RSpec.describe Slork::Config do
   end
 end
 
-RSpec.describe Slork::State do
+RSpec.describe Quip::State do
   describe "#mark" do
     subject(:state) { described_class.new("C1" => "1.0") }
 

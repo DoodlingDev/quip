@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-require "slork/store"
+require "quip/store"
 
-RSpec.describe Slork::Store do
+RSpec.describe Quip::Store do
   let(:client) do
     FakeSlack.new(
       channels: [

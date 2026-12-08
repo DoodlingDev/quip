@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require "slork/realtime"
+require "quip/realtime"
 
-RSpec.describe Slork::Realtime do
-  let(:client) { instance_double(Slork::SlackClient, connection_url: "wss://example.invalid/socket") }
+RSpec.describe Quip::Realtime do
+  let(:client) { instance_double(Quip::SlackClient, connection_url: "wss://example.invalid/socket") }
   let(:events) { [] }
   let(:states) { [] }
   let(:realtime) do
@@ -68,7 +68,7 @@ RSpec.describe Slork::Realtime do
       sessions = 0
       allow(realtime).to receive(:session) do
         sessions += 1
-        raise Slork::SlackClient::Error, "boom"
+        raise Quip::SlackClient::Error, "boom"
       end
       sleeps = []
       allow(realtime).to receive(:sleep) do |seconds|
@@ -81,7 +81,7 @@ RSpec.describe Slork::Realtime do
 
       expect(sessions).to eq(1)
       expect(states).to eq([:connected, :disconnected])
-      expect(sleeps).to eq([Slork::Realtime::RECONNECT_MIN])
+      expect(sleeps).to eq([Quip::Realtime::RECONNECT_MIN])
     end
 
     it "honors retry_after from a disconnect frame" do

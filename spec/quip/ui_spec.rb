@@ -1,15 +1,15 @@
 # frozen_string_literal: true
 
 require "tmpdir"
-require "slork/ui"
-require "slork/store"
-require "slork/config"
+require "quip/ui"
+require "quip/store"
+require "quip/config"
 
-RSpec.describe Slork::UI do
+RSpec.describe Quip::UI do
   subject(:ui) { described_class.new(client: double("client"), store: store, me: me) }
   let(:me) { { "user" => "aji", "team" => "thoughtbot" } }
   let(:store) do
-    inst = instance_double(Slork::Store, channels: [], history: {})
+    inst = instance_double(Quip::Store, channels: [], history: {})
     allow(inst).to receive(:filter).and_return([])
     inst
   end
@@ -21,7 +21,7 @@ RSpec.describe Slork::UI do
 
     it "emits well-formed escape sequences" do
       title = ui.send(:title_line)
-      expect(title).to start_with("\e[1mslork v")
+      expect(title).to start_with("\e[1mquip v")
       expect(title).not_to include("\e[\e[")
     end
 
@@ -116,10 +116,10 @@ RSpec.describe Slork::UI do
   end
 
   describe "store interaction" do
-    let(:channel) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:channel) { Quip::Store::Channel.new(id: "C1", kind: "public", label: "general") }
     let(:store) do
       inst = instance_double(
-        Slork::Store,
+        Quip::Store,
         channels: [channel],
         cached?: true,
         history: [
@@ -147,7 +147,7 @@ RSpec.describe Slork::UI do
   end
 
   describe "threads" do
-    let(:channel) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:channel) { Quip::Store::Channel.new(id: "C1", kind: "public", label: "general") }
     let(:history) do
       [
         { ts: "1.0", user: "U1", author: "Alice", text: "parent", subtype: nil, thread_ts: "1.0", reply_count: 1 },
@@ -161,7 +161,7 @@ RSpec.describe Slork::UI do
     end
     let(:store) do
       inst = instance_double(
-        Slork::Store,
+        Quip::Store,
         channels: [channel],
         cached?: true,
         history: history,
@@ -257,9 +257,9 @@ RSpec.describe Slork::UI do
     end
 
     it "moves the message cursor within bounds" do
-      channel = Slork::Store::Channel.new(id: "C1", kind: "public", label: "general")
+      channel = Quip::Store::Channel.new(id: "C1", kind: "public", label: "general")
       msgs = (1..5).map { |i| { ts: "#{i}.0", user: "U1", author: "A", text: "m#{i}", subtype: nil } }
-      store = instance_double(Slork::Store, channels: [channel], cached?: true, history: msgs)
+      store = instance_double(Quip::Store, channels: [channel], cached?: true, history: msgs)
       allow(store).to receive(:filter).and_return([channel])
       ui2 = described_class.new(client: double("client"), store: store, me: me)
       ui2.instance_variable_set(:@visible, [channel])
@@ -274,10 +274,10 @@ RSpec.describe Slork::UI do
 
   describe "#next_fetch_target" do
     let(:channels) do
-      (1..5).map { |i| Slork::Store::Channel.new(id: "C#{i}", kind: "public", label: "c#{i}") }
+      (1..5).map { |i| Quip::Store::Channel.new(id: "C#{i}", kind: "public", label: "c#{i}") }
     end
     let(:store) do
-      inst = instance_double(Slork::Store, channels: channels, cached?: false)
+      inst = instance_double(Quip::Store, channels: channels, cached?: false)
       allow(inst).to receive(:filter).and_return(channels)
       inst
     end
@@ -309,11 +309,11 @@ RSpec.describe Slork::UI do
   end
 
   describe "filter" do
-    let(:general) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
-    let(:random) { Slork::Store::Channel.new(id: "C2", kind: "public", label: "random") }
+    let(:general) { Quip::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:random) { Quip::Store::Channel.new(id: "C2", kind: "public", label: "random") }
     let(:all) { [general, random] }
     let(:store) do
-      inst = instance_double(Slork::Store, channels: all, history: {})
+      inst = instance_double(Quip::Store, channels: all, history: {})
       allow(inst).to receive(:filter) do |q|
         q.to_s.empty? ? all : all.select { |c| c.label.include?(q) }
       end
@@ -341,20 +341,20 @@ RSpec.describe Slork::UI do
   end
 
   describe "grouped sidebar" do
-    let(:general) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
-    let(:random) { Slork::Store::Channel.new(id: "C2", kind: "public", label: "random") }
-    let(:bob) { Slork::Store::Channel.new(id: "D1", kind: "dm", label: "Bob") }
+    let(:general) { Quip::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:random) { Quip::Store::Channel.new(id: "C2", kind: "public", label: "random") }
+    let(:bob) { Quip::Store::Channel.new(id: "D1", kind: "dm", label: "Bob") }
     let(:all) { [general, random, bob] }
     let(:by_id) { all.to_h { |c| [c.id, c] } }
     let(:store) do
-      inst = instance_double(Slork::Store, channels: all, channel_by_id: by_id, cached?: false, history: [])
+      inst = instance_double(Quip::Store, channels: all, channel_by_id: by_id, cached?: false, history: [])
       allow(inst).to receive(:filter).and_return(all)
       allow(inst).to receive(:unread?).and_return(false)
       allow(inst).to receive(:unread_since).and_return(nil)
       allow(inst).to receive(:mark_read)
       inst
     end
-    let(:config) { Slork::Config.new(groups: [{ "name" => "Team", "channels" => %w[C1 C2] }], channels: ["D1"]) }
+    let(:config) { Quip::Config.new(groups: [{ "name" => "Team", "channels" => %w[C1 C2] }], channels: ["D1"]) }
 
     def build(config:, state: nil)
       described_class.new(client: double("client"), store: store, me: me, config: config, state: state)
@@ -369,7 +369,7 @@ RSpec.describe Slork::UI do
     end
 
     it "starts in all mode when nothing is pinned" do
-      expect(build(config: Slork::Config.new).instance_variable_get(:@sidebar_mode)).to eq(:all)
+      expect(build(config: Quip::Config.new).instance_variable_get(:@sidebar_mode)).to eq(:all)
     end
 
     it "renders ungrouped channels first, then groups" do
@@ -413,9 +413,9 @@ RSpec.describe Slork::UI do
       Dir.mktmpdir do |dir|
         path = File.join(dir, "config.yml")
         allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("SLORK_CONFIG").and_return(path)
-        cfg = Slork::Config.new
-        ui = build(config: cfg, state: Slork::State.new)
+        allow(ENV).to receive(:[]).with("QUIP_CONFIG").and_return(path)
+        cfg = Quip::Config.new
+        ui = build(config: cfg, state: Quip::State.new)
         ui.send(:start_prompt, :pin)
         ui.instance_variable_set(:@prompt_input, "Team")
         ui.send(:confirm_prompt)
@@ -427,7 +427,7 @@ RSpec.describe Slork::UI do
     end
 
     it "unpins the selected channel" do
-      cfg = Slork::Config.new(channels: %w[C1])
+      cfg = Quip::Config.new(channels: %w[C1])
       allow(cfg).to receive(:save)
       ui = build(config: cfg)
       ui.send(:unpin_selected)
@@ -436,12 +436,12 @@ RSpec.describe Slork::UI do
     end
 
     it "syncs read state for the selected pinned channel" do
-      cfg = Slork::Config.new(channels: %w[C1])
+      cfg = Quip::Config.new(channels: %w[C1])
       allow(store).to receive(:unread?).and_return(true)
       allow(store).to receive(:mark_read)
       allow(store).to receive(:cached?).and_return(true)
       allow(store).to receive(:latest_ts).and_return(9.0)
-      state = Slork::State.new("C1" => "1.0")
+      state = Quip::State.new("C1" => "1.0")
       allow(state).to receive(:save)
       ui = build(config: cfg, state: state)
       ui.send(:sync_read_state)
@@ -450,20 +450,20 @@ RSpec.describe Slork::UI do
     end
 
     it "marks pinned non-selected channels unread on realtime messages" do
-      cfg = Slork::Config.new(channels: %w[C1 C2])
+      cfg = Quip::Config.new(channels: %w[C1 C2])
       allow(store).to receive(:ingest_event).and_return(true)
       allow(store).to receive(:mark_unread)
-      ui = build(config: cfg, state: Slork::State.new)
+      ui = build(config: cfg, state: Quip::State.new)
       ui.handle_realtime_event({ "type" => "message", "channel" => "C2", "ts" => "5.0" })
       expect(store).to have_received(:mark_unread).with("C2", 5.0)
     end
 
     it "does not mark the selected channel unread on its own messages" do
-      cfg = Slork::Config.new(channels: %w[C1])
+      cfg = Quip::Config.new(channels: %w[C1])
       allow(store).to receive(:ingest_event).and_return(true)
       allow(store).to receive(:mark_unread)
       allow(store).to receive(:cached?).and_return(true)
-      state = Slork::State.new
+      state = Quip::State.new
       allow(state).to receive(:save)
       ui = build(config: cfg, state: state)
       ui.handle_realtime_event({ "type" => "message", "channel" => "C1", "ts" => "5.0" })
@@ -472,11 +472,11 @@ RSpec.describe Slork::UI do
     end
 
     it "baselines unseen channels and flags newer ones when scanning" do
-      cfg = Slork::Config.new(channels: %w[C1 C2])
+      cfg = Quip::Config.new(channels: %w[C1 C2])
       allow(store).to receive(:peek_latest_ts).with("C1").and_return(9.0)
       allow(store).to receive(:peek_latest_ts).with("C2").and_return(1.0)
       allow(store).to receive(:mark_unread)
-      state = Slork::State.new("C2" => "0.5")
+      state = Quip::State.new("C2" => "0.5")
       allow(state).to receive(:save)
       ui = build(config: cfg, state: state)
       ui.send(:scan_channel, "C1")
@@ -487,7 +487,7 @@ RSpec.describe Slork::UI do
   end
 
   describe "links" do
-    let(:channel) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+    let(:channel) { Quip::Store::Channel.new(id: "C1", kind: "public", label: "general") }
     let(:msgs) do
       [
         {
@@ -501,7 +501,7 @@ RSpec.describe Slork::UI do
       ]
     end
     let(:store) do
-      inst = instance_double(Slork::Store, channels: [channel], cached?: true, history: msgs)
+      inst = instance_double(Quip::Store, channels: [channel], cached?: true, history: msgs)
       allow(inst).to receive(:filter).and_return([channel])
       inst
     end
@@ -624,8 +624,8 @@ RSpec.describe Slork::UI do
   end
 
   describe "code formatting" do
-    let(:cs) { Slork::Store::CODE_START }
-    let(:ce) { Slork::Store::CODE_END }
+    let(:cs) { Quip::Store::CODE_START }
+    let(:ce) { Quip::Store::CODE_END }
 
     it "styles code spans yellow on grey and strips the markers" do
       out = ui.send(:render_message_text, "run #{cs}npm install#{ce} now", [])
@@ -687,8 +687,8 @@ RSpec.describe Slork::UI do
   end
 
   describe "emoji coloring" do
-    let(:cs) { Slork::Store::CODE_START }
-    let(:ce) { Slork::Store::CODE_END }
+    let(:cs) { Quip::Store::CODE_START }
+    let(:ce) { Quip::Store::CODE_END }
 
     def styled(text)
       ui.send(:render_message_text, text, [])
@@ -768,8 +768,8 @@ RSpec.describe Slork::UI do
     end
 
     it "does not color mentions inside code spans" do
-      cs = Slork::Store::CODE_START
-      ce = Slork::Store::CODE_END
+      cs = Quip::Store::CODE_START
+      ce = Quip::Store::CODE_END
       out = styled("cc @bob #{cs}@bob#{ce}", mentions: mentions)
       expect(out.scan(/#{Regexp.escape(mention_span("bob", "U2"))}/).size).to eq(1)
       expect(out).to include("\e[#{described_class::CODE_STYLE}m@bob\e[0m")
@@ -785,7 +785,7 @@ RSpec.describe Slork::UI do
   describe "mention typeahead" do
     let(:users) { { "U1" => "Alice", "U2" => "bob", "U3" => "Bobby", "U4" => "carol" } }
     let(:menu_store) do
-      inst = instance_double(Slork::Store, channels: [], history: {})
+      inst = instance_double(Quip::Store, channels: [], history: {})
       allow(inst).to receive(:filter).and_return([])
       allow(inst).to receive(:users).and_return(users)
       inst

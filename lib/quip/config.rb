@@ -3,7 +3,7 @@
 require "yaml"
 require "fileutils"
 
-module Slork
+module Quip
   # User-editable channel sidebar definition: pinned channels, optionally
   # organized into named groups. Entries may be channel ids or names
   # ("general", "#random", "@adrienne") — names are resolved at load time.
@@ -11,7 +11,7 @@ module Slork
     attr_reader :groups, :ungrouped
 
     def self.path_for
-      ENV["SLORK_CONFIG"].to_s.empty? ? File.expand_path("~/.config/slork/config.yml") : ENV["SLORK_CONFIG"]
+      ENV["QUIP_CONFIG"].to_s.empty? ? File.expand_path("~/.config/quip/config.yml") : ENV["QUIP_CONFIG"]
     end
 
     def self.load(path = path_for)
@@ -23,7 +23,7 @@ module Slork
       end
       new(groups: groups, channels: Array(data["channels"]).map(&:to_s))
     rescue StandardError => e
-      warn "slork: config load failed (#{e.message}); starting fresh"
+      warn "quip: config load failed (#{e.message}); starting fresh"
       new
     end
 
@@ -97,7 +97,7 @@ module Slork
     attr_reader :last_seen
 
     def self.path_for
-      ENV["SLORK_STATE"].to_s.empty? ? File.expand_path("~/.local/state/slork/state.yml") : ENV["SLORK_STATE"]
+      ENV["QUIP_STATE"].to_s.empty? ? File.expand_path("~/.local/state/quip/state.yml") : ENV["QUIP_STATE"]
     end
 
     def self.load(path = path_for)

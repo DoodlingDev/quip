@@ -10,7 +10,7 @@ require_relative "slack_client"
 require_relative "store"
 require_relative "version"
 
-module Slork
+module Quip
   class UI
     SIDEBAR_WIDTH = 28
     PAGE = 10
@@ -784,8 +784,8 @@ module Slork
     end
 
     def title_line
-      who = @me ? "#{@me["user"]} @ #{@me["team"]}" : "slork"
-      base = "#{colorize("slork v#{Slork::VERSION}", BOLD)}  #{colorize(who, DIM)}"
+      who = @me ? "#{@me["user"]} @ #{@me["team"]}" : "quip"
+      base = "#{colorize("quip v#{Quip::VERSION}", BOLD)}  #{colorize(who, DIM)}"
       live = case @realtime_state
       when :connected then "  " + colorize("● live", 32)
       when :disconnected then "  " + colorize("○ reconnecting", 33)

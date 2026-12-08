@@ -1,16 +1,16 @@
 # frozen_string_literal: true
 
-require "slork/ui"
-require "slork/store"
+require "quip/ui"
+require "quip/store"
 
-RSpec.describe Slork::UI do
+RSpec.describe Quip::UI do
   subject(:ui) { described_class.new(client: client, store: store, me: me) }
   let(:me) { { "user" => "aji", "team" => "thoughtbot" } }
   let(:client) { double("client") }
-  let(:channel) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+  let(:channel) { Quip::Store::Channel.new(id: "C1", kind: "public", label: "general") }
   let(:store) do
     inst = instance_double(
-      Slork::Store,
+      Quip::Store,
       channels: [channel],
       history: [],
       cached?: true,
