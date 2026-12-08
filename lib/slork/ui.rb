@@ -935,11 +935,10 @@ module Slork
       body_w = [content_width - head, 10].max
       indent = " " * head
       authored = "#{prefix}#{colorize(author, author_color(m[:user]))}: "
-      text = "#{text}#{reactions_suffix(m)}#{thread_suffix(m)}"
 
       lines = []
       first_line = true
-      text.split("\n", -1).each do |segment|
+      "#{text}#{thread_suffix(m)}".split("\n", -1).each do |segment|
         parts = ::CLI::UI::Wrap.new(segment).wrap(body_w).split("\n", -1)
         parts.shift if parts.first.to_s.empty? && !segment.empty?
         parts = [""] if parts.empty?
@@ -948,14 +947,24 @@ module Slork
           first_line = false
         end
       end
+
+      reactions = reactions_line(m)
+      unless reactions.empty?
+        reaction_indent = " " * prefix.length
+        reaction_w = [content_width - prefix.length, 10].max
+        ::CLI::UI::Wrap.new(reactions).wrap(reaction_w).split("\n", -1).each do |w|
+          lines << reaction_indent + w
+        end
+      end
+
       lines.map { |l| fit("#{mark}#{l}", width) }
     end
 
-    def reactions_suffix(m)
+    def reactions_line(m)
       reactions = m[:reactions]
       return "" if reactions.nil? || reactions.empty?
 
-      "  " + reactions.map { |name, count| "#{colorize(":#{name}:", emoji_color(name))} #{count}" }.join("  ")
+      reactions.map { |name, count| "#{colorize(":#{name}:", emoji_color(name))} #{count}" }.join("  ")
     end
 
     def colorize_links(text, links)
