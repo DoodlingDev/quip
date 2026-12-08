@@ -730,4 +730,182 @@ RSpec.describe Slork::UI do
       expect(lines.join.scan(/#{Regexp.escape(emoji_span("joy"))}/).size).to eq(2)
     end
   end
+
+  describe "mention coloring" do
+    let(:mentions) { [{ id: "U2", name: "bob" }, { id: "U1", name: "Alice" }] }
+
+    def styled(text, mentions:)
+      ui.send(:render_message_text, text, [], mentions)
+    end
+
+    def mention_span(name, id)
+      "\e[#{ui.send(:author_color, id)}m@#{name}\e[0m"
+    end
+
+    it "colors mentions with the mentioned user's author color" do
+      out = styled("hi @bob and @Alice", mentions: mentions)
+      expect(out).to eq("hi #{mention_span("bob", "U2")} and #{mention_span("Alice", "U1")}")
+    end
+
+    it "colors every occurrence of the same mention" do
+      out = styled("@bob @bob", mentions: [{ id: "U2", name: "bob" }])
+      expect(out.scan(/#{Regexp.escape(mention_span("bob", "U2"))}/).size).to eq(2)
+    end
+
+    it "does not color partial matches inside longer words" do
+      out = styled("@bobby @bob@x", mentions: [{ id: "U2", name: "bob" }])
+      expect(out).to eq("@bobby @bob@x")
+    end
+
+    it "colors mentions followed by punctuation" do
+      out = styled("thanks @bob, ok @Alice.", mentions: mentions)
+      expect(out).to include(mention_span("bob", "U2"), mention_span("Alice", "U1"))
+    end
+
+    it "leaves text untouched without mentions" do
+      expect(styled("plain @bob", mentions: nil)).to eq("plain @bob")
+      expect(styled("plain @bob", mentions: [])).to eq("plain @bob")
+    end
+
+    it "does not color mentions inside code spans" do
+      cs = Slork::Store::CODE_START
+      ce = Slork::Store::CODE_END
+      out = styled("cc @bob #{cs}@bob#{ce}", mentions: mentions)
+      expect(out.scan(/#{Regexp.escape(mention_span("bob", "U2"))}/).size).to eq(1)
+      expect(out).to include("\e[#{described_class::CODE_STYLE}m@bob\e[0m")
+    end
+
+    it "colors mentions within rendered message lines" do
+      m = { ts: "1.0", user: "U1", author: "Alice", subtype: nil, text: "ping @bob", mentions: [{ id: "U2", name: "bob" }] }
+      lines = ui.send(:message_lines, m, Time.at(0), 60)
+      expect(lines.first).to include(mention_span("bob", "U2"))
+    end
+  end
+
+  describe "mention typeahead" do
+    let(:users) { { "U1" => "Alice", "U2" => "bob", "U3" => "Bobby", "U4" => "carol" } }
+    let(:menu_store) do
+      inst = instance_double(Slork::Store, channels: [], history: {})
+      allow(inst).to receive(:filter).and_return([])
+      allow(inst).to receive(:users).and_return(users)
+      inst
+    end
+    let(:menu_ui) { described_class.new(client: double("client"), store: menu_store, me: me) }
+
+    def compose(text)
+      menu_ui.instance_variable_set(:@compose, text)
+    end
+
+    it "has no query when no @ is pending at the end of the input" do
+      compose("hey bob")
+      expect(menu_ui.send(:mention_query)).to be_nil
+    end
+
+    it "extracts the trailing partial username after @" do
+      compose("hey @bo")
+      expect(menu_ui.send(:mention_query)).to eq("bo")
+    end
+
+    it "has no query once whitespace follows the @" do
+      compose("hey @bob done")
+      expect(menu_ui.send(:mention_query)).to be_nil
+    end
+
+    it "matches case-insensitively, prefix matches first" do
+      compose("@a")
+      expect(menu_ui.send(:mention_matches).map { |m| m[:name] }).to eq(%w[Alice carol])
+    end
+
+    it "lists everyone for a bare @ in alphabetical order" do
+      compose("@")
+      expect(menu_ui.send(:mention_matches).map { |m| m[:name] }).to eq(%w[Alice bob Bobby carol])
+    end
+
+    it "caps the menu at the limit" do
+      many = users.merge((1..10).to_h { |i| ["U#{i + 4}", "aa#{i}"] })
+      allow(menu_store).to receive(:users).and_return(many)
+      compose("@a")
+      expect(menu_ui.send(:mention_matches).size).to eq(described_class::MENTION_MENU_LIMIT)
+    end
+
+    it "completes the highlighted mention, replacing the partial token" do
+      compose("hey @bo")
+      menu_ui.send(:complete_mention)
+      expect(menu_ui.instance_variable_get(:@compose)).to eq("hey @bob ")
+    end
+
+    it "inserts the selected mention with Enter and keeps compose open" do
+      menu_ui.send(:handle, "i")
+      menu_ui.send(:handle, "@")
+      menu_ui.send(:handle, "b")
+      menu_ui.send(:handle, :enter)
+      expect(menu_ui.instance_variable_get(:@compose)).to eq("@bob ")
+      expect(menu_ui.instance_variable_get(:@mode)).to eq(:compose)
+    end
+
+    it "sends on Enter when the menu is closed" do
+      menu_ui.send(:handle, "i")
+      menu_ui.send(:handle, "h")
+      menu_ui.send(:handle, "i")
+      menu_ui.send(:handle, :enter)
+      expect(menu_ui.instance_variable_get(:@compose)).to eq("")
+      expect(menu_ui.instance_variable_get(:@mode)).to eq(:list)
+    end
+
+    it "moves the menu cursor with arrows and clamps at the ends" do
+      menu_ui.send(:handle, "i")
+      menu_ui.send(:handle, "@")
+      menu_ui.send(:handle, :down)
+      expect(menu_ui.instance_variable_get(:@mention_cursor)).to eq(1)
+      menu_ui.send(:handle, :up)
+      menu_ui.send(:handle, :up)
+      expect(menu_ui.instance_variable_get(:@mention_cursor)).to eq(0)
+    end
+
+    it "resets the cursor when typing or backspacing" do
+      menu_ui.send(:handle, "i")
+      menu_ui.send(:handle, "@")
+      menu_ui.send(:handle, :down)
+      menu_ui.send(:handle, "b")
+      expect(menu_ui.instance_variable_get(:@mention_cursor)).to eq(0)
+      menu_ui.send(:handle, :backspace)
+      expect(menu_ui.instance_variable_get(:@mention_cursor)).to eq(0)
+    end
+
+    it "renders a menu line per match plus a header" do
+      compose("@")
+      lines = menu_ui.send(:mention_menu_lines, 80)
+      expect(lines.size).to eq(users.size + 1)
+      expect(lines.first).to include("@")
+      expect(lines.last).to include("carol")
+    end
+
+    it "highlights the selected match" do
+      compose("@")
+      lines = menu_ui.send(:mention_menu_lines, 80)
+      expect(lines[1]).to include("\e[7;1m")
+      expect(lines[2]).not_to include("\e[7;1m")
+    end
+
+    it "shows a placeholder when nothing matches" do
+      compose("@zzz")
+      lines = menu_ui.send(:mention_menu_lines, 80)
+      expect(lines.size).to eq(2)
+      expect(lines.last).to include("no users match")
+    end
+
+    it "shrinks the body but keeps the frame height invariant" do
+      compose("@")
+      frame = menu_ui.send(:build_frame, 24, 80)
+      expect(frame.size).to eq(24)
+      expect(frame.last).to be_a(String)
+    end
+
+    it "renders no menu lines outside the typeahead" do
+      compose("plain text")
+      expect(menu_ui.send(:mention_menu_lines, 80)).to eq([])
+      frame = menu_ui.send(:build_frame, 24, 80)
+      expect(frame.size).to eq(24)
+    end
+  end
 end

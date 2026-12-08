@@ -97,6 +97,17 @@ RSpec.describe Slork::Store do
       expect(msgs.first[:text]).to eq("first @bob see example")
     end
 
+    it "extracts deduped mentions with resolved names" do
+      client.history_data["C1"] << message(ts: "250.0", user: "U1", text: "ping <@U2> and <@U2|bob> and <@U1> plus <https://x.io|https://x.io> <@U9>")
+      mention = store.history("C1").last[:mentions]
+      expect(mention).to eq([{ id: "U2", name: "bob" }, { id: "U1", name: "Alice" }, { id: "U9", name: "U9" }])
+    end
+
+    it "ignores mentions inside code spans and blocks" do
+      client.history_data["C1"] << message(ts: "350.0", user: "U1", text: "use `<@U2>` or\n```\n<@U1>\n```")
+      expect(store.history("C1").last[:mentions]).to eq([])
+    end
+
     it "unescapes HTML entities" do
       client.history_data["C1"] << message(ts: "300.0", user: "U1", text: "a &amp; b &lt;c&gt; &#39;d&#39;")
       expect(store.history("C1").last[:text]).to eq("a & b <c> 'd'")
