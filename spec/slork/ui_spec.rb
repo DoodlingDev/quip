@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "tmpdir"
 require "slork/ui"
 require "slork/store"
 require "slork/config"
