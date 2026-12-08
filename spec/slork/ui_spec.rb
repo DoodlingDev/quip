@@ -793,6 +793,7 @@ RSpec.describe Slork::UI do
     let(:menu_ui) { described_class.new(client: double("client"), store: menu_store, me: me) }
 
     def compose(text)
+      menu_ui.instance_variable_set(:@mode, :compose)
       menu_ui.instance_variable_set(:@compose, text)
     end
 
@@ -906,6 +907,25 @@ RSpec.describe Slork::UI do
       expect(menu_ui.send(:mention_menu_lines, 80)).to eq([])
       frame = menu_ui.send(:build_frame, 24, 80)
       expect(frame.size).to eq(24)
+    end
+
+    it "renders no menu lines once compose mode is left" do
+      compose("@")
+      expect(menu_ui.send(:mention_menu_lines, 80)).not_to be_empty
+      menu_ui.instance_variable_set(:@mode, :list)
+      expect(menu_ui.send(:mention_menu_lines, 80)).to eq([])
+      frame = menu_ui.send(:build_frame, 24, 80)
+      expect(frame.size).to eq(24)
+    end
+
+    it "clears the menu from the frame when esc exits compose" do
+      menu_ui.send(:handle, "i")
+      menu_ui.send(:handle, "@")
+      expect(menu_ui.send(:build_frame, 24, 80).size).to eq(24)
+      menu_ui.send(:handle, :esc)
+      expect(menu_ui.instance_variable_get(:@mode)).to eq(:list)
+      expect(menu_ui.instance_variable_get(:@compose)).to eq("@")
+      expect(menu_ui.send(:mention_menu_lines, 80)).to eq([])
     end
   end
 end
