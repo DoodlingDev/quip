@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-require "slork/slack_client"
+require "quip/slack_client"
 
-RSpec.describe Slork::SlackClient do
+RSpec.describe Quip::SlackClient do
   subject(:client) { described_class.new(token: "xoxp-test") }
 
   let(:web) { double("slack web") }

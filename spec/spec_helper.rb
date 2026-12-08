@@ -4,7 +4,7 @@ $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
 
 require "logger"
 
-# Minimal stand-in for Slork::SlackClient used by Store specs.
+# Minimal stand-in for Quip::SlackClient used by Store specs.
 class FakeSlack
   attr_reader :history_calls, :posts, :history_data, :replies_calls, :replies_data
 

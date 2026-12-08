@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 
-require "slork/ui"
-require "slork/store"
+require "quip/ui"
+require "quip/store"
 
-RSpec.describe Slork::UI do
+RSpec.describe Quip::UI do
   subject(:ui) { described_class.new(client: client, store: store, me: me) }
   let(:me) { { "user" => "aji", "team" => "thoughtbot" } }
   let(:client) { double("client") }
-  let(:channel) { Slork::Store::Channel.new(id: "C1", kind: "public", label: "general") }
+  let(:channel) { Quip::Store::Channel.new(id: "C1", kind: "public", label: "general") }
 
   class LayoutStore
     attr_reader :uncached, :refreshed, :refreshed_threads
@@ -114,7 +114,7 @@ RSpec.describe Slork::UI do
   describe "#windowed_entries" do
     let(:entries) do
       Array.new(10) do |i|
-        { kind: :channel, channel: Slork::Store::Channel.new(id: "C#{i}", kind: "public", label: "ch#{i}") }
+        { kind: :channel, channel: Quip::Store::Channel.new(id: "C#{i}", kind: "public", label: "ch#{i}") }
       end
     end
 
@@ -168,9 +168,9 @@ RSpec.describe Slork::UI do
 
   describe "#sort_unread_first" do
     it "puts unread channels first, newest unread before older" do
-      a = Slork::Store::Channel.new(id: "A", kind: "public", label: "a")
-      b = Slork::Store::Channel.new(id: "B", kind: "public", label: "b")
-      c = Slork::Store::Channel.new(id: "C", kind: "public", label: "c")
+      a = Quip::Store::Channel.new(id: "A", kind: "public", label: "a")
+      b = Quip::Store::Channel.new(id: "B", kind: "public", label: "b")
+      c = Quip::Store::Channel.new(id: "C", kind: "public", label: "c")
       unread_store = LayoutStore.new(channels: [a, b, c], unread: { "A" => 5.0, "C" => 9.0 })
       ui2 = described_class.new(client: client, store: unread_store, me: me)
       expect(ui2.send(:sort_unread_first, [a, b, c]).map(&:id)).to eq(%w[C A B])
@@ -224,7 +224,7 @@ RSpec.describe Slork::UI do
       frame.each do |line|
         expect(ui.send(:visible_width, line)).to be <= cols
         expect(line).not_to include("\e[\e[")
-        expect(line).not_to include(Slork::Store::CODE_START, Slork::Store::CODE_END)
+        expect(line).not_to include(Quip::Store::CODE_START, Quip::Store::CODE_END)
       end
       frame
     end
