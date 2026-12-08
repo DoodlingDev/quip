@@ -335,6 +335,7 @@ module Slork
     end
 
     def mention_menu_lines(cols)
+      return [] unless @mode == :compose
       return [] if mention_query.nil?
 
       matches = mention_matches
