@@ -8,6 +8,7 @@ module Slork
     MESSAGE_SUBTYPES = %w[bot_message me_message thread_broadcast].freeze
     LINK_RE = %r{<(https?://[^|>]+)(?:\|([^>]+))?>}
     BARE_URL_RE = %r{https?://[^\s<>]+}
+    MENTION_RE = %r{<@(U[A-Z0-9]+)(?:\|[^>]*)?>}
     CODE_RE = /```([\s\S]*?)```|`([^`\n]+?)`/
     CODE_START = "\uE000"
     CODE_END = "\uE001"
@@ -190,6 +191,7 @@ module Slork
         thread_ts: msg["thread_ts"],
         reply_count: msg["reply_count"].to_i,
         links: extract_links(msg["text"].to_s),
+        mentions: extract_mentions(msg["text"].to_s),
       }
     end
 
@@ -279,6 +281,20 @@ module Slork
         links << { url: clean, label: clean } unless clean.empty? || links.any? { |l| l[:url] == clean }
       end
       links
+    end
+
+    def extract_mentions(raw)
+      plain = code_segments(raw).reject { |s| s[:code] }.map { |s| s[:text] }.join("\n")
+      seen = {}
+      mentions = []
+      plain.scan(MENTION_RE) do
+        id = Regexp.last_match(1)
+        next if seen[id]
+
+        seen[id] = true
+        mentions << { id: id, name: user_name(id) }
+      end
+      mentions
     end
 
     def code_segments(text)

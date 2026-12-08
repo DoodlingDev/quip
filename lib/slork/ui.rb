@@ -19,6 +19,7 @@ module Slork
     FETCH_IDLE_SLEEP = 0.1
     FETCH_THROTTLE = 0.2
     RETRY_BACKOFF = 10.0
+    MENTION_MENU_LIMIT = 8
 
     RESET = "\e[0m"
     BOLD = "1"
@@ -48,6 +49,7 @@ module Slork
       @mode = :list
       @compose = ""
       @compose_in_thread = false
+      @mention_cursor = 0
       @prompt_action = nil
       @prompt_channel = nil
       @prompt_input = ""
@@ -269,12 +271,84 @@ module Slork
 
     def compose_key(key)
       case key
-      when :enter then send_compose
+      when :enter
+        if mention_menu_active?
+          complete_mention
+        else
+          send_compose
+        end
+      when :tab
+        complete_mention if mention_menu_active?
+      when :up then move_mention_cursor(-1)
+      when :down then move_mention_cursor(1)
       when :esc then @mode = :list
-      when :backspace then @compose = @compose[0..-2].to_s
+      when :backspace
+        @compose = @compose[0..-2].to_s
+        @mention_cursor = 0
       else
-        @compose += key if printable?(key)
+        if printable?(key)
+          @compose += key
+          @mention_cursor = 0
+        end
       end
+    end
+
+    def mention_query
+      @compose[/@([^\s@]*)\z/, 1]
+    end
+
+    def mention_menu_active?
+      !mention_query.nil?
+    end
+
+    def mention_matches
+      q = mention_query
+      return [] if q.nil?
+
+      ql = q.downcase
+      @store.users
+        .map { |id, name| [id, name.to_s] }
+        .select { |_id, name| name.downcase.include?(ql) }
+        .sort_by { |_id, name| [name.downcase.start_with?(ql) ? 0 : 1, name.downcase] }
+        .first(MENTION_MENU_LIMIT)
+        .map { |id, name| { id: id, name: name } }
+    end
+
+    def move_mention_cursor(delta)
+      return unless mention_menu_active?
+
+      count = mention_matches.length
+      return if count.zero?
+
+      @mention_cursor = (@mention_cursor + delta).clamp(0, count - 1)
+    end
+
+    def complete_mention
+      match = mention_matches[@mention_cursor]
+      return if match.nil?
+
+      idx = @compose.rindex("@")
+      return if idx.nil?
+
+      @compose = +"#{@compose[0...idx]}@#{match[:name]} "
+      @mention_cursor = 0
+    end
+
+    def mention_menu_lines(cols)
+      return [] if mention_query.nil?
+
+      matches = mention_matches
+      width = [24, cols - SIDEBAR_WIDTH - 3].min
+      lines = [colorize("  @#{mention_query}", DIM)]
+      if matches.empty?
+        lines << colorize("  no users match", DIM)
+      else
+        matches.each_with_index do |match, i|
+          text = "  #{match[:name]}"
+          lines << (i == @mention_cursor ? colorize(fit(text, width), "7;1") : fit(text, width))
+        end
+      end
+      lines.map { |l| fit(l, cols) }
     end
 
     # --- actions ---
@@ -405,6 +479,7 @@ module Slork
 
     def start_compose(thread: false)
       @compose_in_thread = thread
+      @mention_cursor = 0
       @mode = :compose
     end
 
@@ -534,6 +609,7 @@ module Slork
       ch = current_channel
       thread = @compose_in_thread ? @thread : nil
       @compose = ""
+      @mention_cursor = 0
       @mode = thread ? :thread : :list
       @compose_in_thread = false
       return if text.empty? || ch.nil?
@@ -695,10 +771,12 @@ module Slork
     end
 
     def build_frame(rows, cols)
-      body_h = [rows - 3, 1].max
+      menu = mention_menu_lines(cols)
+      body_h = [rows - 3 - menu.length, 1].max
       [
         title_line,
         *body_block(body_h, cols),
+        *menu,
         fit(input_line, cols),
         fit(status_line, cols),
       ]
@@ -924,7 +1002,7 @@ module Slork
 
       prefix = "#{t.strftime("%H:%M")}  "
       author = m[:author].to_s
-      text = render_message_text(m[:text].to_s, m[:links])
+      text = render_message_text(m[:text].to_s, m[:links], m[:mentions])
 
       if text.empty?
         line = "#{prefix}#{colorize(author, author_color(m[:user]))} #{colorize("[#{m[:subtype] || "message"}]", DIM)}"
@@ -985,15 +1063,37 @@ module Slork
       out
     end
 
-    def render_message_text(text, links)
+    def render_message_text(text, links, mentions = nil)
       pattern = /(#{Regexp.escape(Store::CODE_START)}[\s\S]*?#{Regexp.escape(Store::CODE_END)})/
       text.split(pattern, -1).each_with_index.map do |part, i|
         if i.odd?
           part[1...-1].split("\n", -1).map { |line| colorize(line, CODE_STYLE) }.join("\n")
         else
-          colorize_emoji(colorize_links(part, links))
+          colorize_emoji(colorize_links(colorize_mentions(part, mentions), links))
         end
       end.join
+    end
+
+    def colorize_mentions(text, mentions)
+      return text if mentions.nil? || mentions.empty?
+
+      out = +""
+      pos = 0
+      mentions.each do |mention|
+        needle = "@#{mention[:name]}"
+        idx = pos
+        while (idx = text.index(needle, idx))
+          prev = idx.zero? ? nil : text[idx - 1]
+          nxt = text[idx + needle.length]
+          break if (prev && prev.match?(/\w/)) || (nxt && nxt.match?(/\w/))
+
+          out << text[pos...idx] << colorize(needle, author_color(mention[:id]))
+          pos = idx + needle.length
+          idx = pos
+        end
+      end
+      out << text[pos..].to_s
+      out
     end
 
     def colorize_emoji(text)
