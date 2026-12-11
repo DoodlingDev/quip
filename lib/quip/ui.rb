@@ -951,8 +951,9 @@ module Quip
       msgs = @store.history(ch.id)
       return [colorize("no messages yet — say hi!", DIM)] if msgs.empty?
 
-      gutter = @focus == :messages
-      scroll_window(msgs, height, width, gutter: gutter, cursor: gutter ? @msg_cursor : nil)
+      # Gutter column always reserved so toggling focus doesn't shift text;
+      # the ▸ marker itself only shows when messages have focus.
+      scroll_window(msgs, height, width, gutter: true, cursor: @focus == :messages ? @msg_cursor : nil)
     end
 
     def thread_lines(height, width)
@@ -961,7 +962,9 @@ module Quip
       msgs = @store.thread(@thread[:channel_id], @thread[:ts])
       return [colorize("no messages in thread", DIM)] if msgs.empty?
 
-      scroll_window(msgs, height, width)
+      # Same persistent gutter as the channel view, so entering/exiting a
+      # thread doesn't shift the text.
+      scroll_window(msgs, height, width, gutter: true)
     end
 
     def scroll_window(msgs, height, width, gutter: false, cursor: nil)
