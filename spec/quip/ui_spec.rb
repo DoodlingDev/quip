@@ -157,6 +157,20 @@ RSpec.describe Quip::UI do
       expect(out.join).to include("Alice", "hi")
     end
 
+    it "keeps the gutter column when the sidebar has focus" do
+      ui.instance_variable_set(:@focus, :sidebar)
+      out = ui.send(:channel_lines, 10, 60)
+      expect(out[1]).to start_with("  ")
+      expect(out.join).not_to include("▸")
+    end
+
+    it "shows the cursor marker only when messages have focus" do
+      ui.instance_variable_set(:@focus, :messages)
+      ui.instance_variable_set(:@msg_cursor, 0)
+      out = ui.send(:channel_lines, 10, 60)
+      expect(out[1]).to start_with("▸ ")
+    end
+
     it "shows loading when the channel is not cached" do
       allow(store).to receive(:cached?).and_return(false)
       expect(ui.send(:channel_lines, 10, 60).first).to include("loading")
@@ -232,6 +246,14 @@ RSpec.describe Quip::UI do
       ui.instance_variable_set(:@thread, { channel_id: "C1", ts: "1.0" })
       out = ui.send(:pane_message_lines, 10, 60)
       expect(out.join).to include("parent", "reply")
+    end
+
+    it "keeps the gutter column in thread view" do
+      ui.instance_variable_set(:@mode, :thread)
+      ui.instance_variable_set(:@thread, { channel_id: "C1", ts: "1.0" })
+      out = ui.send(:thread_lines, 10, 60)
+      expect(out[1]).to start_with("  ")
+      expect(out.join).not_to include("▸")
     end
 
     it "keeps the thread view visible while composing a reply" do
