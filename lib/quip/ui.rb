@@ -1017,7 +1017,7 @@ module Quip
 
       lines = []
       first_line = true
-      "#{text}#{thread_suffix(m)}".split("\n", -1).each do |segment|
+      text.split("\n", -1).each do |segment|
         parts = ::CLI::UI::Wrap.new(segment).wrap(body_w).split("\n", -1)
         parts.shift if parts.first.to_s.empty? && !segment.empty?
         parts = [""] if parts.empty?
@@ -1026,6 +1026,9 @@ module Quip
           first_line = false
         end
       end
+
+      replies = thread_suffix(m)
+      lines << (" " * prefix.length + replies) unless replies.empty?
 
       reactions = reactions_line(m)
       unless reactions.empty?
@@ -1105,7 +1108,7 @@ module Quip
       count = m[:reply_count].to_i
       return "" if count.zero?
 
-      "  ↳ #{count} #{count == 1 ? "reply" : "replies"}"
+      "↳ #{count} #{count == 1 ? "reply" : "replies"}"
     end
 
     def author_color(user_id)

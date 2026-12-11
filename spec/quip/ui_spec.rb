@@ -96,6 +96,28 @@ RSpec.describe Quip::UI do
     it "adds no extra line without reactions" do
       expect(lines_for(text: "yo", reactions: {})).to eq(lines_for(text: "yo"))
     end
+
+    it "puts the reply indicator on its own line above the reactions" do
+      out = lines_for(text: "yo", reply_count: 2, reactions: { "joy" => 1 })
+      expect(out.size).to eq(3)
+      expect(out.first).to include("yo")
+      expect(out.first).not_to include("↳")
+      expect(out[1].strip).to eq("↳ 2 replies")
+      expect(out.last).to include("joy")
+    end
+
+    it "aligns the reply indicator line under the author name" do
+      out = lines_for(text: "yo", reply_count: 1)
+      author_column = "#{t.strftime("%H:%M")}  ".length
+      body_column = author_column + "Alice".length + 2
+      leading = out.last[/\A */].length
+      expect(leading).to eq(author_column)
+      expect(leading).not_to eq(body_column)
+    end
+
+    it "adds no extra line without replies" do
+      expect(lines_for(text: "yo", reply_count: 0)).to eq(lines_for(text: "yo"))
+    end
   end
 
   describe "#fit / #truncate_visible" do
@@ -239,8 +261,8 @@ RSpec.describe Quip::UI do
 
   describe "#thread_suffix and gutter" do
     it "shows pluralized reply counts" do
-      expect(ui.send(:thread_suffix, reply_count: 3)).to eq("  ↳ 3 replies")
-      expect(ui.send(:thread_suffix, reply_count: 1)).to eq("  ↳ 1 reply")
+      expect(ui.send(:thread_suffix, reply_count: 3)).to eq("↳ 3 replies")
+      expect(ui.send(:thread_suffix, reply_count: 1)).to eq("↳ 1 reply")
       expect(ui.send(:thread_suffix, reply_count: 0)).to eq("")
       expect(ui.send(:thread_suffix, {})).to eq("")
     end
