@@ -13,6 +13,8 @@ are sent by you, and you see exactly what you see in the Slack apps.
 - Read and send messages, open threads, reply in threads
 - Message formatting: code blocks, links (openable from the UI), `@mentions`,
   and reactions
+- Compose typeahead: `@` for people, `#` for channels, `:` for emoji
+  (Enter or Tab completes)
 - Sidebar of pinned channels, organized into named groups
 - Per-user stable color coding and per-emoji colors
 - Filter, pin/unpin, and regroup channels from the keyboard
@@ -44,7 +46,9 @@ quip needs two tokens from a Slack app:
 3. Under **OAuth & Permissions**, add the bot token scopes you need (at
    minimum `channels:history`, `channels:read`, `groups:history`,
    `groups:read`, `im:history`, `im:read`, `mpim:history`, `mpim:read`,
-   `users:read`, `chat:write`). Then install the app to your workspace
+   `users:read`, `chat:write`). `emoji:read` is optional — it adds your
+   workspace's custom emoji to the `:` typeahead; without it quip falls back
+   to a bundled list. Then install the app to your workspace
    (**Install App → Install to Workspace**) and copy the **User OAuth Token**
    shown — this is your `SLACK_USER_TOKEN` (starts with `xoxp-`).
 4. Invite the app (as a bot) to any private channels you want quip to read.

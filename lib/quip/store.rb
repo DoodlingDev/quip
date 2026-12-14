@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "emoji"
+
 module Quip
   class Store
     Channel = Struct.new(:id, :kind, :label, keyword_init: true)
@@ -18,18 +20,31 @@ module Quip
       @users = {}
       @channels = []
       @channel_by_id = {}
+      @emoji_names = Emoji::COMMON.dup
       @history = {}
       @threads = {}
       @unread = {}
       @mutex = Mutex.new
     end
 
-    attr_reader :users, :channels, :channel_by_id
+    attr_reader :users, :channels, :channel_by_id, :emoji_names
 
     def load!
       load_users
       load_channels
+      load_emoji
       self
+    end
+
+    # Base list plus the workspace's custom emoji. Best-effort: without the
+    # emoji:read scope (or on any API error) we keep the bundled list.
+    def load_emoji
+      @emoji_names = Emoji::COMMON.dup
+      custom = @client.emoji_list
+      @emoji_names |= custom.keys.map(&:to_s)
+      @emoji_names
+    rescue StandardError
+      @emoji_names
     end
 
     def load_users

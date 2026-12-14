@@ -38,6 +38,12 @@ module Quip
       paginate(:users_list, key: "members", limit: 1000)
     end
 
+    # Custom workspace emoji, keyed by shortcode. Empty when the workspace
+    # has none or the token lacks the emoji:read scope (raises in that case).
+    def emoji_list
+      api(:emoji_list)["emoji"] || {}
+    end
+
     def history(channel:, limit: 50)
       api(:conversations_history, channel: channel, limit: limit)["messages"]
     end

@@ -19,7 +19,12 @@ module Quip
     FETCH_IDLE_SLEEP = 0.1
     FETCH_THROTTLE = 0.2
     RETRY_BACKOFF = 10.0
-    MENTION_MENU_LIMIT = 8
+    TYPEAHEAD_MENU_LIMIT = 8
+    # A trigger (@, :, #) only fires at the start of a word, so "10:30"
+    # and "issue#123" don't open menus.
+    TYPEAHEAD_RE = /(?:\A|\s)([@:#])(\S*)\z/
+    TYPEAHEAD_NOUNS = { "@" => "users", "#" => "channels", ":" => "emoji" }.freeze
+    NAMED_CHANNEL_KINDS = %w[public private].freeze
 
     RESET = "\e[0m"
     BOLD = "1"
@@ -49,7 +54,7 @@ module Quip
       @mode = :list
       @compose = ""
       @compose_in_thread = false
-      @mention_cursor = 0
+      @typeahead_cursor = 0
       @prompt_action = nil
       @prompt_channel = nil
       @prompt_input = ""
@@ -272,81 +277,107 @@ module Quip
     def compose_key(key)
       case key
       when :enter
-        if mention_menu_active?
-          complete_mention
+        if typeahead_menu_active?
+          complete_typeahead
         else
           send_compose
         end
       when :tab
-        complete_mention if mention_menu_active?
-      when :up then move_mention_cursor(-1)
-      when :down then move_mention_cursor(1)
+        complete_typeahead if typeahead_menu_active?
+      when :up then move_typeahead_cursor(-1)
+      when :down then move_typeahead_cursor(1)
       when :esc then @mode = :list
       when :backspace
         @compose = @compose[0..-2].to_s
-        @mention_cursor = 0
+        @typeahead_cursor = 0
       else
         if printable?(key)
           @compose += key
-          @mention_cursor = 0
+          @typeahead_cursor = 0
         end
       end
     end
 
-    def mention_query
-      @compose[/@([^\s@]*)\z/, 1]
+    # --- typeahead: @ users, # channels, : emoji ---
+
+    def typeahead
+      m = TYPEAHEAD_RE.match(@compose)
+      return nil if m.nil?
+
+      trigger = m[1]
+      query = m[2]
+      # A complete :shortcode: (closing colon typed) closes the menu.
+      return nil if trigger == ":" && query.end_with?(":")
+
+      { trigger: trigger, query: query, start: m.begin(1) }
     end
 
-    def mention_menu_active?
-      !mention_query.nil?
+    def typeahead_menu_active?
+      !typeahead.nil?
     end
 
-    def mention_matches
-      q = mention_query
-      return [] if q.nil?
+    def typeahead_names
+      ta = typeahead
+      return [] if ta.nil?
 
-      ql = q.downcase
-      @store.users
-        .map { |id, name| [id, name.to_s] }
-        .select { |_id, name| name.downcase.include?(ql) }
-        .sort_by { |_id, name| [name.downcase.start_with?(ql) ? 0 : 1, name.downcase] }
-        .first(MENTION_MENU_LIMIT)
-        .map { |id, name| { id: id, name: name } }
+      case ta[:trigger]
+      when "@" then @store.users.values
+      when "#" then @store.channels.select { |c| NAMED_CHANNEL_KINDS.include?(c.kind) }.map(&:label)
+      when ":" then @store.emoji_names
+      end
     end
 
-    def move_mention_cursor(delta)
-      return unless mention_menu_active?
+    def typeahead_matches
+      ta = typeahead
+      return [] if ta.nil?
 
-      count = mention_matches.length
+      ql = ta[:query].downcase
+      typeahead_names
+        .select { |name| name.to_s.downcase.include?(ql) }
+        .sort_by { |name| [name.to_s.downcase.start_with?(ql) ? 0 : 1, name.to_s.downcase] }
+        .first(TYPEAHEAD_MENU_LIMIT)
+        .map { |name| { name: name.to_s } }
+    end
+
+    def move_typeahead_cursor(delta)
+      return unless typeahead_menu_active?
+
+      count = typeahead_matches.length
       return if count.zero?
 
-      @mention_cursor = (@mention_cursor + delta).clamp(0, count - 1)
+      @typeahead_cursor = (@typeahead_cursor + delta).clamp(0, count - 1)
     end
 
-    def complete_mention
-      match = mention_matches[@mention_cursor]
-      return if match.nil?
+    def complete_typeahead
+      ta = typeahead
+      match = typeahead_matches[@typeahead_cursor]
+      return if ta.nil? || match.nil?
 
-      idx = @compose.rindex("@")
-      return if idx.nil?
-
-      @compose = +"#{@compose[0...idx]}@#{match[:name]} "
-      @mention_cursor = 0
+      inserted =
+        case ta[:trigger]
+        when "@" then "@#{match[:name]}"
+        when "#" then "##{match[:name]}"
+        when ":" then ":#{match[:name]}:"
+        end
+      @compose = +"#{@compose[0...ta[:start]]}#{inserted} "
+      @typeahead_cursor = 0
     end
 
-    def mention_menu_lines(cols)
+    def typeahead_menu_lines(cols)
       return [] unless @mode == :compose
-      return [] if mention_query.nil?
 
-      matches = mention_matches
+      ta = typeahead
+      return [] if ta.nil?
+
+      matches = typeahead_matches
       width = [24, cols - SIDEBAR_WIDTH - 3].min
-      lines = [colorize("  @#{mention_query}", DIM)]
+      lines = [colorize("  #{ta[:trigger]}#{ta[:query]}", DIM)]
       if matches.empty?
-        lines << colorize("  no users match", DIM)
+        lines << colorize("  no #{TYPEAHEAD_NOUNS.fetch(ta[:trigger], "entries")} match", DIM)
       else
         matches.each_with_index do |match, i|
           text = "  #{match[:name]}"
-          lines << (i == @mention_cursor ? colorize(fit(text, width), "7;1") : fit(text, width))
+          lines << (i == @typeahead_cursor ? colorize(fit(text, width), "7;1") : fit(text, width))
         end
       end
       lines.map { |l| fit(l, cols) }
@@ -480,7 +511,7 @@ module Quip
 
     def start_compose(thread: false)
       @compose_in_thread = thread
-      @mention_cursor = 0
+      @typeahead_cursor = 0
       @mode = :compose
     end
 
@@ -610,7 +641,7 @@ module Quip
       ch = current_channel
       thread = @compose_in_thread ? @thread : nil
       @compose = ""
-      @mention_cursor = 0
+      @typeahead_cursor = 0
       @mode = thread ? :thread : :list
       @compose_in_thread = false
       return if text.empty? || ch.nil?
@@ -772,7 +803,7 @@ module Quip
     end
 
     def build_frame(rows, cols)
-      menu = mention_menu_lines(cols)
+      menu = typeahead_menu_lines(cols)
       body_h = [rows - 3 - menu.length, 1].max
       [
         title_line,
