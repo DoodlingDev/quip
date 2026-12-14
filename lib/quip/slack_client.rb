@@ -38,6 +38,17 @@ module Quip
       paginate(:users_list, key: "members", limit: 1000)
     end
 
+    # The full emoji catalog for the typeahead: workspace custom emoji plus
+    # Slack's built-in Unicode set, normalized to name lists. Needs
+    # emoji:read on the token (raises missing_scope without it).
+    def emoji_list
+      body = api(:emoji_list, include_categories: true)
+      {
+        custom: (body["emoji"] || {}).keys.map(&:to_s),
+        builtins: (body["categories"] || []).flat_map { |cat| Array(cat["emoji_names"]).map(&:to_s) },
+      }
+    end
+
     def history(channel:, limit: 50)
       api(:conversations_history, channel: channel, limit: limit)["messages"]
     end

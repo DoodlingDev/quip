@@ -18,18 +18,35 @@ module Quip
       @users = {}
       @channels = []
       @channel_by_id = {}
+      @emoji_names = []
+      @emoji_error = nil
       @history = {}
       @threads = {}
       @unread = {}
       @mutex = Mutex.new
     end
 
-    attr_reader :users, :channels, :channel_by_id
+    attr_reader :users, :channels, :channel_by_id, :emoji_names, :emoji_error
 
     def load!
       load_users
       load_channels
+      load_emoji
       self
+    end
+
+    # Custom workspace emoji plus the built-in Unicode set, straight from
+    # the server so the list never drifts. On failure the menu is empty and
+    # emoji_error explains why (e.g. a missing emoji:read scope).
+    def load_emoji
+      catalog = @client.emoji_list
+      @emoji_names = (catalog[:custom] + catalog[:builtins]).uniq
+      @emoji_error = nil
+      @emoji_names
+    rescue StandardError => e
+      @emoji_names = []
+      @emoji_error = e.message
+      @emoji_names
     end
 
     def load_users

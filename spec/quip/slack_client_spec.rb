@@ -82,6 +82,22 @@ RSpec.describe Quip::SlackClient do
     end
   end
 
+  describe "#emoji_list" do
+    it "returns custom and built-in emoji names" do
+      allow(web).to receive(:emoji_list)
+        .with(include_categories: true)
+        .and_return({ "ok" => true,
+                      "emoji" => { "pirate-ralph" => "https://example.com/r.png" },
+                      "categories" => [{ "emoji_names" => ["tada", "fire"], "name" => "Symbols" }] })
+      expect(client.emoji_list).to eq(custom: ["pirate-ralph"], builtins: %w[tada fire])
+    end
+
+    it "returns empty sets when the response has no emoji or categories" do
+      allow(web).to receive(:emoji_list).with(include_categories: true).and_return({ "ok" => true })
+      expect(client.emoji_list).to eq(custom: [], builtins: [])
+    end
+  end
+
   describe ".default" do
     it "builds from SLACK_USER_TOKEN" do
       allow(ENV).to receive(:[]).and_call_original

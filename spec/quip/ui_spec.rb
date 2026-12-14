@@ -826,12 +826,24 @@ RSpec.describe Quip::UI do
     end
   end
 
-  describe "mention typeahead" do
+  describe "compose typeahead" do
     let(:users) { { "U1" => "Alice", "U2" => "bob", "U3" => "Bobby", "U4" => "carol" } }
+    let(:channels) do
+      [
+        Quip::Store::Channel.new(id: "C1", kind: "public", label: "general"),
+        Quip::Store::Channel.new(id: "C2", kind: "private", label: "secret-plans"),
+        Quip::Store::Channel.new(id: "C3", kind: "public", label: "random"),
+        Quip::Store::Channel.new(id: "D1", kind: "dm", label: "Bob"),
+        Quip::Store::Channel.new(id: "G1", kind: "mpim", label: "team chat"),
+      ]
+    end
+    let(:emoji_names) { %w[tada fire +1 wave rocket eyes white_check_mark] }
     let(:menu_store) do
-      inst = instance_double(Quip::Store, channels: [], history: {})
+      inst = instance_double(Quip::Store, channels: channels, history: {})
       allow(inst).to receive(:filter).and_return([])
       allow(inst).to receive(:users).and_return(users)
+      allow(inst).to receive(:emoji_names).and_return(emoji_names)
+      allow(inst).to receive(:emoji_error).and_return(nil)
       inst
     end
     let(:menu_ui) { described_class.new(client: double("client"), store: menu_store, me: me) }
@@ -841,135 +853,282 @@ RSpec.describe Quip::UI do
       menu_ui.instance_variable_set(:@compose, text)
     end
 
-    it "has no query when no @ is pending at the end of the input" do
-      compose("hey bob")
-      expect(menu_ui.send(:mention_query)).to be_nil
+    describe "@ mentions" do
+      it "has no query when no @ is pending at the end of the input" do
+        compose("hey bob")
+        expect(menu_ui.send(:typeahead)).to be_nil
+      end
+
+      it "extracts the trailing partial username after @" do
+        compose("hey @bo")
+        expect(menu_ui.send(:typeahead)[:trigger]).to eq("@")
+        expect(menu_ui.send(:typeahead)[:query]).to eq("bo")
+      end
+
+      it "has no query once whitespace follows the @" do
+        compose("hey @bob done")
+        expect(menu_ui.send(:typeahead)).to be_nil
+      end
+
+      it "does not trigger mid-token" do
+        compose("me@bob")
+        expect(menu_ui.send(:typeahead)).to be_nil
+      end
+
+      it "matches case-insensitively, prefix matches first" do
+        compose("@a")
+        expect(menu_ui.send(:typeahead_matches).map { |m| m[:name] }).to eq(%w[Alice carol])
+      end
+
+      it "lists everyone for a bare @ in alphabetical order" do
+        compose("@")
+        expect(menu_ui.send(:typeahead_matches).map { |m| m[:name] }).to eq(%w[Alice bob Bobby carol])
+      end
+
+      it "caps the menu at the limit" do
+        many = users.merge((1..10).to_h { |i| ["U#{i + 4}", "aa#{i}"] })
+        allow(menu_store).to receive(:users).and_return(many)
+        compose("@a")
+        expect(menu_ui.send(:typeahead_matches).size).to eq(described_class::TYPEAHEAD_MENU_LIMIT)
+      end
+
+      it "completes the highlighted mention, replacing the partial token" do
+        compose("hey @bo")
+        menu_ui.send(:complete_typeahead)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq("hey @bob ")
+      end
+
+      it "inserts the selected mention with Enter and keeps compose open" do
+        menu_ui.send(:handle, "i")
+        menu_ui.send(:handle, "@")
+        menu_ui.send(:handle, "b")
+        menu_ui.send(:handle, :enter)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq("@bob ")
+        expect(menu_ui.instance_variable_get(:@mode)).to eq(:compose)
+      end
+
+      it "sends on Enter when the menu is closed" do
+        menu_ui.send(:handle, "i")
+        menu_ui.send(:handle, "h")
+        menu_ui.send(:handle, "i")
+        menu_ui.send(:handle, :enter)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq("")
+        expect(menu_ui.instance_variable_get(:@mode)).to eq(:list)
+      end
+
+      it "moves the menu cursor with arrows and clamps at the ends" do
+        menu_ui.send(:handle, "i")
+        menu_ui.send(:handle, "@")
+        menu_ui.send(:handle, :down)
+        expect(menu_ui.instance_variable_get(:@typeahead_cursor)).to eq(1)
+        menu_ui.send(:handle, :up)
+        menu_ui.send(:handle, :up)
+        expect(menu_ui.instance_variable_get(:@typeahead_cursor)).to eq(0)
+      end
+
+      it "resets the cursor when typing or backspacing" do
+        menu_ui.send(:handle, "i")
+        menu_ui.send(:handle, "@")
+        menu_ui.send(:handle, :down)
+        menu_ui.send(:handle, "b")
+        expect(menu_ui.instance_variable_get(:@typeahead_cursor)).to eq(0)
+        menu_ui.send(:handle, :backspace)
+        expect(menu_ui.instance_variable_get(:@typeahead_cursor)).to eq(0)
+      end
+
+      it "renders a menu line per match plus a header" do
+        compose("@")
+        lines = menu_ui.send(:typeahead_menu_lines, 80)
+        expect(lines.size).to eq(users.size + 1)
+        expect(lines.first).to include("@")
+        expect(lines.last).to include("carol")
+      end
+
+      it "highlights the selected match" do
+        compose("@")
+        lines = menu_ui.send(:typeahead_menu_lines, 80)
+        expect(lines[1]).to include("\e[7;1m")
+        expect(lines[2]).not_to include("\e[7;1m")
+      end
+
+      it "shows a placeholder when nothing matches" do
+        compose("@zzz")
+        lines = menu_ui.send(:typeahead_menu_lines, 80)
+        expect(lines.size).to eq(2)
+        expect(lines.last).to include("no users match")
+      end
     end
 
-    it "extracts the trailing partial username after @" do
-      compose("hey @bo")
-      expect(menu_ui.send(:mention_query)).to eq("bo")
+    describe "# channels" do
+      it "extracts the trailing query after #" do
+        compose("hey #gen")
+        expect(menu_ui.send(:typeahead)[:trigger]).to eq("#")
+        expect(menu_ui.send(:typeahead)[:query]).to eq("gen")
+      end
+
+      it "matches named channels case-insensitively, prefix matches first" do
+        compose("#GEN")
+        expect(menu_ui.send(:typeahead_matches).map { |m| m[:name] }).to eq(%w[general])
+        compose("#r")
+        expect(menu_ui.send(:typeahead_matches).map { |m| m[:name] }).to eq(%w[random general secret-plans])
+      end
+
+      it "excludes DMs and group DMs" do
+        compose("#b")
+        expect(menu_ui.send(:typeahead_matches)).to eq([])
+        compose("#tea")
+        expect(menu_ui.send(:typeahead_matches)).to eq([])
+      end
+
+      it "lists named channels for a bare # in alphabetical order" do
+        compose("#")
+        expect(menu_ui.send(:typeahead_matches).map { |m| m[:name] }).to eq(%w[general random secret-plans])
+      end
+
+      it "completes with #label and a trailing space" do
+        compose("hey #gene")
+        menu_ui.send(:complete_typeahead)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq("hey #general ")
+      end
+
+      it "inserts the selected channel with Enter and keeps compose open" do
+        menu_ui.send(:handle, "i")
+        menu_ui.send(:handle, "#")
+        menu_ui.send(:handle, "g")
+        menu_ui.send(:handle, :enter)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq("#general ")
+        expect(menu_ui.instance_variable_get(:@mode)).to eq(:compose)
+      end
+
+      it "shows a placeholder when nothing matches" do
+        compose("#zzz")
+        lines = menu_ui.send(:typeahead_menu_lines, 80)
+        expect(lines.size).to eq(2)
+        expect(lines.last).to include("no channels match")
+      end
+
+      it "does not trigger on issue references" do
+        compose("fixes issue#123")
+        expect(menu_ui.send(:typeahead)).to be_nil
+      end
+
+      it "renders the header with the trigger" do
+        compose("#gen")
+        expect(menu_ui.send(:typeahead_menu_lines, 80).first).to include("#gen")
+      end
     end
 
-    it "has no query once whitespace follows the @" do
-      compose("hey @bob done")
-      expect(menu_ui.send(:mention_query)).to be_nil
+    describe ": emoji" do
+      it "extracts the trailing query after :" do
+        compose("hey :ta")
+        expect(menu_ui.send(:typeahead)[:trigger]).to eq(":")
+        expect(menu_ui.send(:typeahead)[:query]).to eq("ta")
+      end
+
+      it "matches case-insensitively, prefix matches first" do
+        compose(":FIRE")
+        expect(menu_ui.send(:typeahead_matches).map { |m| m[:name] }).to eq(%w[fire])
+        compose(":e")
+        expect(menu_ui.send(:typeahead_matches).map { |m| m[:name] }).to eq(%w[eyes fire rocket wave white_check_mark])
+      end
+
+      it "lists emoji for a bare : capped at the limit" do
+        many = emoji_names + Array.new(20) { |i| "custom#{i}" }
+        allow(menu_store).to receive(:emoji_names).and_return(many)
+        compose(":c")
+        expect(menu_ui.send(:typeahead_matches).size).to eq(described_class::TYPEAHEAD_MENU_LIMIT)
+      end
+
+      it "completes with :shortcode: and a trailing space" do
+        compose("hey :fir")
+        menu_ui.send(:complete_typeahead)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq("hey :fire: ")
+      end
+
+      it "inserts the selected emoji with Enter and keeps compose open" do
+        menu_ui.send(:handle, "i")
+        menu_ui.send(:handle, ":")
+        menu_ui.send(:handle, "t")
+        menu_ui.send(:handle, :enter)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq(":tada: ")
+        expect(menu_ui.instance_variable_get(:@mode)).to eq(:compose)
+      end
+
+      it "closes the menu once the closing colon is typed" do
+        compose(":tada")
+        expect(menu_ui.send(:typeahead_menu_active?)).to be(true)
+        compose(":tada:")
+        expect(menu_ui.send(:typeahead)).to be_nil
+        expect(menu_ui.send(:typeahead_menu_lines, 80)).to eq([])
+      end
+
+      it "shows a placeholder when nothing matches" do
+        compose(":zzz")
+        lines = menu_ui.send(:typeahead_menu_lines, 80)
+        expect(lines.size).to eq(2)
+        expect(lines.last).to include("no emoji match")
+      end
+
+      it "says emoji unavailable when the catalog failed to load" do
+        allow(menu_store).to receive(:emoji_names).and_return([])
+        allow(menu_store).to receive(:emoji_error).and_return("missing_scope")
+        compose(":ta")
+        lines = menu_ui.send(:typeahead_menu_lines, 80)
+        expect(lines.size).to eq(2)
+        expect(lines.last).to include("emoji unavailable")
+      end
+
+      it "does not trigger on times" do
+        compose("10:30")
+        expect(menu_ui.send(:typeahead)).to be_nil
+      end
     end
 
-    it "matches case-insensitively, prefix matches first" do
-      compose("@a")
-      expect(menu_ui.send(:mention_matches).map { |m| m[:name] }).to eq(%w[Alice carol])
-    end
+    describe "shared behavior" do
+      it "uses the last token's trigger" do
+        compose("hey @bob #gen")
+        expect(menu_ui.send(:typeahead)[:trigger]).to eq("#")
+        expect(menu_ui.send(:typeahead)[:query]).to eq("gen")
+      end
 
-    it "lists everyone for a bare @ in alphabetical order" do
-      compose("@")
-      expect(menu_ui.send(:mention_matches).map { |m| m[:name] }).to eq(%w[Alice bob Bobby carol])
-    end
+      it "completing replaces only the trigger token" do
+        compose("see #gen and @bo")
+        menu_ui.send(:complete_typeahead)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq("see #gen and @bob ")
+      end
 
-    it "caps the menu at the limit" do
-      many = users.merge((1..10).to_h { |i| ["U#{i + 4}", "aa#{i}"] })
-      allow(menu_store).to receive(:users).and_return(many)
-      compose("@a")
-      expect(menu_ui.send(:mention_matches).size).to eq(described_class::MENTION_MENU_LIMIT)
-    end
+      it "shrinks the body but keeps the frame height invariant" do
+        compose("#")
+        frame = menu_ui.send(:build_frame, 24, 80)
+        expect(frame.size).to eq(24)
+        expect(frame.last).to be_a(String)
+      end
 
-    it "completes the highlighted mention, replacing the partial token" do
-      compose("hey @bo")
-      menu_ui.send(:complete_mention)
-      expect(menu_ui.instance_variable_get(:@compose)).to eq("hey @bob ")
-    end
+      it "renders no menu lines outside the typeahead" do
+        compose("plain text")
+        expect(menu_ui.send(:typeahead_menu_lines, 80)).to eq([])
+        frame = menu_ui.send(:build_frame, 24, 80)
+        expect(frame.size).to eq(24)
+      end
 
-    it "inserts the selected mention with Enter and keeps compose open" do
-      menu_ui.send(:handle, "i")
-      menu_ui.send(:handle, "@")
-      menu_ui.send(:handle, "b")
-      menu_ui.send(:handle, :enter)
-      expect(menu_ui.instance_variable_get(:@compose)).to eq("@bob ")
-      expect(menu_ui.instance_variable_get(:@mode)).to eq(:compose)
-    end
+      it "renders no menu lines once compose mode is left" do
+        compose("#")
+        expect(menu_ui.send(:typeahead_menu_lines, 80)).not_to be_empty
+        menu_ui.instance_variable_set(:@mode, :list)
+        expect(menu_ui.send(:typeahead_menu_lines, 80)).to eq([])
+        frame = menu_ui.send(:build_frame, 24, 80)
+        expect(frame.size).to eq(24)
+      end
 
-    it "sends on Enter when the menu is closed" do
-      menu_ui.send(:handle, "i")
-      menu_ui.send(:handle, "h")
-      menu_ui.send(:handle, "i")
-      menu_ui.send(:handle, :enter)
-      expect(menu_ui.instance_variable_get(:@compose)).to eq("")
-      expect(menu_ui.instance_variable_get(:@mode)).to eq(:list)
-    end
-
-    it "moves the menu cursor with arrows and clamps at the ends" do
-      menu_ui.send(:handle, "i")
-      menu_ui.send(:handle, "@")
-      menu_ui.send(:handle, :down)
-      expect(menu_ui.instance_variable_get(:@mention_cursor)).to eq(1)
-      menu_ui.send(:handle, :up)
-      menu_ui.send(:handle, :up)
-      expect(menu_ui.instance_variable_get(:@mention_cursor)).to eq(0)
-    end
-
-    it "resets the cursor when typing or backspacing" do
-      menu_ui.send(:handle, "i")
-      menu_ui.send(:handle, "@")
-      menu_ui.send(:handle, :down)
-      menu_ui.send(:handle, "b")
-      expect(menu_ui.instance_variable_get(:@mention_cursor)).to eq(0)
-      menu_ui.send(:handle, :backspace)
-      expect(menu_ui.instance_variable_get(:@mention_cursor)).to eq(0)
-    end
-
-    it "renders a menu line per match plus a header" do
-      compose("@")
-      lines = menu_ui.send(:mention_menu_lines, 80)
-      expect(lines.size).to eq(users.size + 1)
-      expect(lines.first).to include("@")
-      expect(lines.last).to include("carol")
-    end
-
-    it "highlights the selected match" do
-      compose("@")
-      lines = menu_ui.send(:mention_menu_lines, 80)
-      expect(lines[1]).to include("\e[7;1m")
-      expect(lines[2]).not_to include("\e[7;1m")
-    end
-
-    it "shows a placeholder when nothing matches" do
-      compose("@zzz")
-      lines = menu_ui.send(:mention_menu_lines, 80)
-      expect(lines.size).to eq(2)
-      expect(lines.last).to include("no users match")
-    end
-
-    it "shrinks the body but keeps the frame height invariant" do
-      compose("@")
-      frame = menu_ui.send(:build_frame, 24, 80)
-      expect(frame.size).to eq(24)
-      expect(frame.last).to be_a(String)
-    end
-
-    it "renders no menu lines outside the typeahead" do
-      compose("plain text")
-      expect(menu_ui.send(:mention_menu_lines, 80)).to eq([])
-      frame = menu_ui.send(:build_frame, 24, 80)
-      expect(frame.size).to eq(24)
-    end
-
-    it "renders no menu lines once compose mode is left" do
-      compose("@")
-      expect(menu_ui.send(:mention_menu_lines, 80)).not_to be_empty
-      menu_ui.instance_variable_set(:@mode, :list)
-      expect(menu_ui.send(:mention_menu_lines, 80)).to eq([])
-      frame = menu_ui.send(:build_frame, 24, 80)
-      expect(frame.size).to eq(24)
-    end
-
-    it "clears the menu from the frame when esc exits compose" do
-      menu_ui.send(:handle, "i")
-      menu_ui.send(:handle, "@")
-      expect(menu_ui.send(:build_frame, 24, 80).size).to eq(24)
-      menu_ui.send(:handle, :esc)
-      expect(menu_ui.instance_variable_get(:@mode)).to eq(:list)
-      expect(menu_ui.instance_variable_get(:@compose)).to eq("@")
-      expect(menu_ui.send(:mention_menu_lines, 80)).to eq([])
+      it "clears the menu from the frame when esc exits compose" do
+        menu_ui.send(:handle, "i")
+        menu_ui.send(:handle, ":")
+        expect(menu_ui.send(:build_frame, 24, 80).size).to eq(24)
+        menu_ui.send(:handle, :esc)
+        expect(menu_ui.instance_variable_get(:@mode)).to eq(:list)
+        expect(menu_ui.instance_variable_get(:@compose)).to eq(":")
+        expect(menu_ui.send(:typeahead_menu_lines, 80)).to eq([])
+      end
     end
   end
 end

@@ -52,6 +52,33 @@ RSpec.describe Quip::Store do
     end
   end
 
+  describe "#load_emoji" do
+    it "combines custom and built-in emoji names" do
+      fake = FakeSlack.new(emoji: { custom: ["pirate-ralph"], builtins: ["tada", "fire"] })
+      loaded = described_class.new(fake).tap(&:load!)
+      expect(loaded.emoji_names).to eq(%w[pirate-ralph tada fire])
+      expect(loaded.emoji_error).to be_nil
+    end
+
+    it "dedupes names shared by the custom and built-in sets" do
+      fake = FakeSlack.new(emoji: { custom: ["tada"], builtins: ["tada"] })
+      expect(described_class.new(fake).tap(&:load!).emoji_names).to eq(["tada"])
+    end
+
+    it "records the error and empties the menu when emoji.list fails" do
+      fake = FakeSlack.new
+      allow(fake).to receive(:emoji_list).and_raise(StandardError, "missing scope")
+      loaded = described_class.new(fake).tap(&:load!)
+      expect(loaded.emoji_names).to eq([])
+      expect(loaded.emoji_error).to eq("missing scope")
+    end
+
+    it "is empty before load!" do
+      expect(store.emoji_names).to eq([])
+      expect(store.emoji_error).to be_nil
+    end
+  end
+
   describe "#filter" do
     before { store.load! }
 

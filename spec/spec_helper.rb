@@ -8,11 +8,12 @@ require "logger"
 class FakeSlack
   attr_reader :history_calls, :posts, :history_data, :replies_calls, :replies_data
 
-  def initialize(channels: [], users: [], history: {}, replies: {})
+  def initialize(channels: [], users: [], history: {}, replies: {}, emoji: { custom: [], builtins: [] })
     @channels = channels
     @users = users
     @history_data = history
     @replies_data = replies
+    @emoji_data = emoji
     @history_calls = []
     @replies_calls = []
     @posts = []
@@ -24,6 +25,10 @@ class FakeSlack
 
   def channels
     @channels
+  end
+
+  def emoji_list
+    @emoji_data
   end
 
   def history(channel:, limit: nil)
