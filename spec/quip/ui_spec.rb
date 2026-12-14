@@ -843,6 +843,7 @@ RSpec.describe Quip::UI do
       allow(inst).to receive(:filter).and_return([])
       allow(inst).to receive(:users).and_return(users)
       allow(inst).to receive(:emoji_names).and_return(emoji_names)
+      allow(inst).to receive(:emoji_error).and_return(nil)
       inst
     end
     let(:menu_ui) { described_class.new(client: double("client"), store: menu_store, me: me) }
@@ -1066,6 +1067,15 @@ RSpec.describe Quip::UI do
         lines = menu_ui.send(:typeahead_menu_lines, 80)
         expect(lines.size).to eq(2)
         expect(lines.last).to include("no emoji match")
+      end
+
+      it "says emoji unavailable when the catalog failed to load" do
+        allow(menu_store).to receive(:emoji_names).and_return([])
+        allow(menu_store).to receive(:emoji_error).and_return("missing_scope")
+        compose(":ta")
+        lines = menu_ui.send(:typeahead_menu_lines, 80)
+        expect(lines.size).to eq(2)
+        expect(lines.last).to include("emoji unavailable")
       end
 
       it "does not trigger on times" do

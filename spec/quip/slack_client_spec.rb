@@ -83,15 +83,18 @@ RSpec.describe Quip::SlackClient do
   end
 
   describe "#emoji_list" do
-    it "returns the custom emoji map with string keys" do
+    it "returns custom and built-in emoji names" do
       allow(web).to receive(:emoji_list)
-        .and_return({ "ok" => true, "emoji" => { "pirate-ralph" => "https://example.com/r.png" } })
-      expect(client.emoji_list).to eq("pirate-ralph" => "https://example.com/r.png")
+        .with(include_categories: true)
+        .and_return({ "ok" => true,
+                      "emoji" => { "pirate-ralph" => "https://example.com/r.png" },
+                      "categories" => [{ "emoji_names" => ["tada", "fire"], "name" => "Symbols" }] })
+      expect(client.emoji_list).to eq(custom: ["pirate-ralph"], builtins: %w[tada fire])
     end
 
-    it "returns an empty hash when the response has no emoji key" do
-      allow(web).to receive(:emoji_list).and_return({ "ok" => true })
-      expect(client.emoji_list).to eq({})
+    it "returns empty sets when the response has no emoji or categories" do
+      allow(web).to receive(:emoji_list).with(include_categories: true).and_return({ "ok" => true })
+      expect(client.emoji_list).to eq(custom: [], builtins: [])
     end
   end
 

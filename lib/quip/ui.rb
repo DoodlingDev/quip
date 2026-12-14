@@ -373,7 +373,13 @@ module Quip
       width = [24, cols - SIDEBAR_WIDTH - 3].min
       lines = [colorize("  #{ta[:trigger]}#{ta[:query]}", DIM)]
       if matches.empty?
-        lines << colorize("  no #{TYPEAHEAD_NOUNS.fetch(ta[:trigger], "entries")} match", DIM)
+        placeholder =
+          if ta[:trigger] == ":" && @store.emoji_error
+            "emoji unavailable"
+          else
+            "no #{TYPEAHEAD_NOUNS.fetch(ta[:trigger], "entries")} match"
+          end
+        lines << colorize("  #{placeholder}", DIM)
       else
         matches.each_with_index do |match, i|
           text = "  #{match[:name]}"

@@ -46,11 +46,13 @@ quip needs two tokens from a Slack app:
 3. Under **OAuth & Permissions**, add the bot token scopes you need (at
    minimum `channels:history`, `channels:read`, `groups:history`,
    `groups:read`, `im:history`, `im:read`, `mpim:history`, `mpim:read`,
-   `users:read`, `chat:write`). `emoji:read` is optional — it adds your
-   workspace's custom emoji to the `:` typeahead; without it quip falls back
-   to a bundled list. Then install the app to your workspace
-   (**Install App → Install to Workspace**) and copy the **User OAuth Token**
-   shown — this is your `SLACK_USER_TOKEN` (starts with `xoxp-`).
+   `users:read`, `chat:write`). `emoji:read` is required for the `:`
+   typeahead: quip loads the emoji list at startup — your workspace's
+   custom emoji plus Slack's built-in Unicode set — so without it the
+   emoji menu says "emoji unavailable". Then install the app to your
+   workspace (**Install App → Install to Workspace**) and copy the
+   **User OAuth Token** shown — this is your `SLACK_USER_TOKEN` (starts
+   with `xoxp-`).
 4. Invite the app (as a bot) to any private channels you want quip to read.
 
 > Note: quip uses the *user* token for all reads and posts. The bot is only

@@ -8,7 +8,7 @@ require "logger"
 class FakeSlack
   attr_reader :history_calls, :posts, :history_data, :replies_calls, :replies_data
 
-  def initialize(channels: [], users: [], history: {}, replies: {}, emoji: {})
+  def initialize(channels: [], users: [], history: {}, replies: {}, emoji: { custom: [], builtins: [] })
     @channels = channels
     @users = users
     @history_data = history

@@ -53,28 +53,29 @@ RSpec.describe Quip::Store do
   end
 
   describe "#load_emoji" do
-    it "loads the bundled list when the workspace has no custom emoji" do
-      store.load!
-      expect(store.emoji_names).to eq(Quip::Emoji::COMMON)
-    end
-
-    it "merges custom workspace emoji without duplicates" do
-      fake = FakeSlack.new(emoji: { "pirate-ralph" => "https://example.com/r.png", "tada" => "https://example.com/t.png" })
+    it "combines custom and built-in emoji names" do
+      fake = FakeSlack.new(emoji: { custom: ["pirate-ralph"], builtins: ["tada", "fire"] })
       loaded = described_class.new(fake).tap(&:load!)
-      expect(loaded.emoji_names).to include("pirate-ralph", "tada")
-      expect(loaded.emoji_names.count("tada")).to eq(1)
-      expect(loaded.emoji_names).to include(*Quip::Emoji::COMMON)
+      expect(loaded.emoji_names).to eq(%w[pirate-ralph tada fire])
+      expect(loaded.emoji_error).to be_nil
     end
 
-    it "keeps the bundled list when emoji.list fails" do
+    it "dedupes names shared by the custom and built-in sets" do
+      fake = FakeSlack.new(emoji: { custom: ["tada"], builtins: ["tada"] })
+      expect(described_class.new(fake).tap(&:load!).emoji_names).to eq(["tada"])
+    end
+
+    it "records the error and empties the menu when emoji.list fails" do
       fake = FakeSlack.new
       allow(fake).to receive(:emoji_list).and_raise(StandardError, "missing scope")
       loaded = described_class.new(fake).tap(&:load!)
-      expect(loaded.emoji_names).to eq(Quip::Emoji::COMMON)
+      expect(loaded.emoji_names).to eq([])
+      expect(loaded.emoji_error).to eq("missing scope")
     end
 
-    it "has the bundled list even before load!" do
-      expect(store.emoji_names).to eq(Quip::Emoji::COMMON)
+    it "is empty before load!" do
+      expect(store.emoji_names).to eq([])
+      expect(store.emoji_error).to be_nil
     end
   end
 
